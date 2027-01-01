@@ -1,6 +1,6 @@
 # 17. Standard library
 
-*Available in part:* `text`, `json`, `http` and `cli` (§ 17.2 to § 17.5). `fs` (§ 17.6) is *specified, not available yet*.
+`text`, `json`, `http` and `cli` (§ 17.2 to § 17.5) are available. `fs` (§ 17.6) is *specified, not available yet*: it is planned for 0.6.
 
 The standard library is the package `wasl:std`, written in WaSL, shipped inside `weasel` and versioned with the compiler: `weasel` 0.5 ships `wasl:std@0.5.0`. Every project depends on it without declaring it (§ 3.5), and a file names one of its interfaces with `use` (§ 6.6):
 
@@ -303,7 +303,7 @@ interface count {
 
 ## 17.6 `fs`
 
-*Specified, not available yet.*
+*Specified, not available yet, planned for 0.6.* The directories that the host gives a program come from `preopens::get_directories` of `wasi:filesystem`, a `list<tuple<descriptor, string>>`: a list of handles, which WaSL cannot hold yet (E0220). `fs` waits for a rule that takes such a list apart.
 
 ```wasl
 interface fs {

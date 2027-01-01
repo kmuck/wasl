@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+Readability, the standard library and the tooling, implementing the [v0.5 specification](docs/spec_v0.5/README.md) (provisional until v0.6). The target program, [`examples/shop`](examples/shop), two HTTP services and a command that share one logic and the standard library, is formatted, built, tested, served and run in the continuous integration, with `weasel` alone. `wasl:std/fs` and `weasel run --dir`, specified in v0.5, are moved to 0.6: `wasi:filesystem` gives the directories of a program as a list of handles, which WaSL cannot hold yet.
+
 ### Changed
 
 - **Entry points are written directly** (§ 2.9, § 17.1): the v0.5 specification no longer has functions without body, `include` or the library worlds `wasl:std/service` and `wasl:std/command`, none of which was implemented. A service exports `wasi:http/handler` and a command `wasi:cli/run` with the signatures of WASI, and `wasl:std/http` and `wasl:std/cli` are helpers over the types of WASI: `http::on`, `http::segment`, `http::text`, `http::reply`, `http::response`, `http::write`, `cli::args`, `cli::print`, `cli::fail`. The code of the standard library imports WASI like the code of the program (E0221). E0224 is retired before its release; `include` stays reserved. [`examples/shop`](examples/shop) is rewritten this way.
@@ -39,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `T.to_string(n)` and `T.parse(s)` on the integer types (§ 8.17): the decimal form of an integer, and the integer that it writes, or `option.none`.
 - Locals without type (§ 8.2, § 9.4): `local x = e;` takes the type of `e`, and a literal alone is an `s32` or an `f64`; a destructuring names its positions with or without a type, `local (count, total) = stats(lines);`. A value that cannot give its type, such as `option::none` or `[]`, is E0408, and `local x;` is E0100.
 - `for (x in xs) { … }` (§ 9.10) runs its body for each element of a list, evaluated once; `break` and `continue` act on it. A value that is not a list is the new error E0420. `for` and `in` are now keywords: an identifier named `in` is E0005.
-- The [v0.5 specification](docs/spec_v0.5/README.md) describes the features of 0.5, specified but not implemented yet (§ 1.10): locals without type, `for (x in xs)`, bodies without braces, built-in functions written `list.len(xs)`, call statements that discard their value (E0413 retired), structural `==`, type aliases, `///` doc comments, `use`, functions without body and `include` of a world of a library (§ 2.4.3), the standard library `wasl:std` with `text`, `json`, `http`, `cli` and `fs` and its worlds `service` and `command` (chapter 17), and `weasel test`, `weasel fmt`, `weasel build --all`, `weasel run --dir`. New error codes E0224 to E0226 and E0420.
+- The [v0.5 specification](docs/spec_v0.5/README.md) describes the features of 0.5 (§ 1.10): locals without type, `for (x in xs)`, bodies without braces, built-in functions written `list.len(xs)`, call statements that discard their value (E0413 retired), structural `==`, type aliases, `///` doc comments, `use`, resources that hold handles, the standard library `wasl:std` with `text`, `json`, `http` and `cli` (chapter 17), and `weasel test`, `weasel fmt`, `weasel build --all`. New error codes E0225 to E0227 and E0420; E0224 was retired before its release.
 - [`examples/shop`](examples/shop), the target program of 0.5: two HTTP services and a command sharing their logic, written for the v0.5 specification and not compiled yet (§ 15.10).
 
 ### Changed
@@ -149,7 +153,8 @@ First version of the language, implementing the [v0.1 specification](docs/spec_v
 - The `calc` example project.
 - Continuous integration building and testing `waslc` and `weasel`.
 
-[Unreleased]: https://github.com/kmuck/wasl/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/kmuck/wasl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kmuck/wasl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kmuck/wasl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kmuck/wasl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kmuck/wasl/compare/v0.1.0...v0.2.0

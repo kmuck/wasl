@@ -93,9 +93,9 @@ With these, every WIT type except `map<K, V>`, `error-context`, and `stream` and
 - `weasel test` with the tests of `tests/` (§ 3.6, § 14.2);
 - `weasel build --all`, `weasel fmt` and `fmt --check` (§ 14.2).
 
-**Added in 0.5** (*specified, not available yet*):
+**Planned for 0.6** (*specified, not available yet*):
 
-- `wasl:std/fs` (§ 17.6) and `weasel run --dir`.
+- `wasl:std/fs` (§ 17.6) and `weasel run --dir` (§ 14.2). `wasi:filesystem` gives the directories of a program as a list of handles, which WaSL cannot hold yet (E0220).
 
 **Not yet available** ([ROADMAP.md](../../ROADMAP.md), chapter 16): libraries written by users, concurrency inside a task (`async f(x)`, § 16), cancellation, string formatting, a growable list and `map<K, V>`, outgoing HTTP requests in the standard library.
 
@@ -198,7 +198,7 @@ All of these changes are available.
 
 ## 1.10 Changes from v0.4
 
-*Specified, not available yet.* Version 0.5 changes the syntax of every program: the compiler of 0.5 rejects most programs of 0.4, with errors that say how to write them. There are no users to spare yet, and the language is easier to read for it. `weasel fmt` does not convert old programs; the examples of the repository are rewritten.
+Version 0.5 changes the syntax of every program: the compiler of 0.5 rejects most programs of 0.4, with errors that say how to write them. There are no users to spare yet, and the language is easier to read for it. `weasel fmt` does not convert old programs; the examples of the repository are rewritten.
 
 | Change | Effect on v0.4 programs |
 |---|---|
