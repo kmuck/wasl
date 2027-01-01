@@ -335,20 +335,18 @@ A **handle type** is a resource type declared in an interface of another package
 
 ### Resources that hold handles
 
-*Specified, not available yet.*
-
 A field of a resource of the package can have a handle type. The resource then **holds handles**, and is the one place, besides a local, that owns a handle for a long time: a record cannot, because it is a value that any number of locals share (§ 10.8), while a resource has one owner, as in the Component Model.
 
 ```wasl
 interface http {
   resource body {
-    stream: stream_writer<u8>,
+    contents: stream_writer<u8>,
     trailers: future_writer<result<option<types::trailers>, types::error_code>>,
   }
 
   async func write(b: body, s: string) {
-    stream.write(b.stream, string.bytes(s));          // borrows the end in the field
-    stream.close(b.stream);                           // moves it out: the field is empty
+    stream.write(b.contents, string.bytes(s));        // borrows the end in the field
+    stream.close(b.contents);                         // moves it out: the field is empty
     future.write(b.trailers, result.ok(option.none)); // moves the other one out
   }                                                   // releases b, whose fields are empty
 }
@@ -356,7 +354,7 @@ interface http {
 
 - A field can have a handle type, not a type that contains one: `option<stream_writer<u8>>` in a field is E0220.
 - **The resource is a handle type.** Everywhere in the package, including in the interface that declares it, a resource that holds handles follows the rules of handle types above and of § 9.9: it has one owner, it is moved when it is passed, returned or assigned, and it is released when its owner gives it up. So it cannot be in a record, a list or a global either (E0220), and a local, a parameter or a binding holds it only as itself.
-- **A field is a place.** Inside the interface, a handle field `b.stream` is used like a local (§ 9.9): giving it to `stream.write`, calling a method on it or passing it for a `borrow<T>` parameter borrows it, and the handle stays in the field; giving it to `stream.close`, `future.write` or `future.read`, passing it for a `T` parameter, returning it or assigning it to a local **moves** it out, and the field holds the empty handle, `0`. This is allowed through `self` and `borrow` parameters too: the resource keeps its owner, only its field changes. Assigning a new handle to a `mut` field releases the old one, as for a local.
+- **A field is a place.** Inside the interface, a handle field `b.contents` is used like a local (§ 9.9): giving it to `stream.write`, calling a method on it or passing it for a `borrow<T>` parameter borrows it, and the handle stays in the field; giving it to `stream.close`, `future.write` or `future.read`, passing it for a `T` parameter, returning it or assigning it to a local **moves** it out, and the field holds the empty handle, `0`. This is allowed through `self` and `borrow` parameters too: the resource keeps its owner, only its field changes. Assigning a new handle to a `mut` field releases the old one, as for a local.
 - **Release.** When a resource that holds handles is released, the handles of its fields that are not empty are released, in the order of the fields. A `future_writer<T>` that has not written its value traps then (§ 10.7): `write` above moves both ends out before the end of the function.
 - **Never in the WIT.** Its interface cannot be imported or exported by a world (E0227): across the boundary, the other component would release it with a destructor that the Component Model calls, which WaSL does not generate yet (§ 16). So it is always a WasmGC struct, whose handle fields are `i32`s (§ 12.10).
 

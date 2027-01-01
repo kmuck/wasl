@@ -64,6 +64,9 @@ pub(crate) enum Boundary {
     Dtor(DeclId),
     /// `(T')`: releases every handle that a value holds (§ 9.9).
     Release(Type),
+    /// `(ref null r)`: releases a resource that holds handles, unless it is null: the
+    /// handles of its fields that are not empty, in field order (§ 7.12).
+    ReleaseHolder(Type),
     /// `(end)`: releases an end of a stream or a future, unless it is `0` or `-1`
     /// (§ 12.12).
     ReleaseEnd(Type),
@@ -886,6 +889,7 @@ impl Boundary {
             Boundary::LowerOwn(d) => lower_own(cx, d),
             Boundary::Dtor(d) => dtor(cx, d),
             Boundary::Release(ty) => release(cx, ty),
+            Boundary::ReleaseHolder(ty) => release_holder(cx, ty),
             Boundary::ReleaseEnd(ty) => ends::release_end(cx, ty),
             Boundary::Wait => ends::wait(cx),
             Boundary::EndNew(ty) => ends::end_new(cx, ty),
@@ -1594,7 +1598,10 @@ fn release(cx: &mut ModuleCx, ty: Type) -> (Vec<ValType>, Vec<ValType>, Function
     let types = cx.types;
     let val = cx.val(ty);
     let mut g = Gen::new(cx, vec![val]);
-    if g.cx.owned_handle(ty) {
+    if g.cx.is_holder(ty).is_some() {
+        let drop = g.cx.release_func(ty);
+        g.code.extend([I::LocalGet(0), I::Call(drop)]);
+    } else if g.cx.owned_handle(ty) {
         let drop = g.cx.release_func(ty);
         g.code.extend([
             I::LocalGet(0),
@@ -1664,5 +1671,36 @@ fn release(cx: &mut ModuleCx, ty: Type) -> (Vec<ValType>, Vec<ValType>, Function
             g.emit(I::End);
         }
     }
+    g.finish(Vec::new())
+}
+
+/// The release of a resource that holds handles (§ 7.12): nothing for `null`, the empty
+/// value of a moved local; otherwise each handle field, in order.
+fn release_holder(cx: &mut ModuleCx, ty: Type) -> (Vec<ValType>, Vec<ValType>, Function) {
+    let types = cx.types;
+    let val = cx.val(ty);
+    let index = cx.heap(ty);
+    let (_, def) = types.resource(ty).expect("a resource");
+    let mut g = Gen::new(cx, vec![val]);
+    g.code.extend([
+        I::Block(BlockType::Empty),
+        I::LocalGet(0),
+        I::BrOnNull(0),
+        I::Drop,
+    ]);
+    for (k, f) in def.fields.iter().enumerate() {
+        if !g.cx.owned_handle(f.ty) {
+            continue;
+        }
+        g.code.extend([
+            I::LocalGet(0),
+            I::StructGet {
+                struct_type_index: index,
+                field_index: k as u32,
+            },
+        ]);
+        g.call(Boundary::Release(f.ty));
+    }
+    g.emit(I::End);
     g.finish(Vec::new())
 }

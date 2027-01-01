@@ -1097,6 +1097,7 @@ impl<'a> Analyzer<'a> {
                             .any(|w| w.imports.contains(&d.interface)))
             })
             .collect();
+        self.mark_holders();
         for (iface_id, iface) in self.interfaces.iter().enumerate() {
             for item in &iface.items {
                 let (fields, what): (Vec<(Type, Span)>, &str) = match item {
@@ -1131,6 +1132,25 @@ impl<'a> Analyzer<'a> {
                         let DeclKind::Resource(def) = &self.types.decls[id].kind else {
                             unreachable!("a resource")
                         };
+                        if def.holds_handles
+                            && let Some(w) = self.program.worlds.iter().find(|w| {
+                                w.exports.contains(&iface_id) || w.imports.contains(&iface_id)
+                            })
+                        {
+                            let how = if w.exports.contains(&iface_id) {
+                                "exports"
+                            } else {
+                                "imports"
+                            };
+                            return err(
+                                Code::HolderInWit,
+                                res.name.span,
+                                format!(
+                                    "resource `{}` holds handles, and world `{}` {how} interface `{}`: a resource that holds handles cannot be in the WIT, since WaSL does not generate the destructor another component would call; keep it in an interface that no world imports or exports",
+                                    res.name.name, w.name, self.program.interfaces[iface_id].name
+                                ),
+                            );
+                        }
                         (
                             def.fields
                                 .iter()
@@ -1143,6 +1163,10 @@ impl<'a> Analyzer<'a> {
                     ast::InterfaceItem::Func(_) | ast::InterfaceItem::Alias(_) => continue,
                 };
                 for (ty, span) in fields {
+                    // A field of a resource of the package can be a handle itself (§ 7.12).
+                    if what == "a resource" && self.is_owned_handle(ty) {
+                        continue;
+                    }
                     if let Some(h) = handle_in(&self.types, &self.program.handles, ty, None) {
                         return err(
                             Code::HandlePosition,
@@ -1167,6 +1191,46 @@ impl<'a> Analyzer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether `ty` is an owned handle type (§ 7.12): a handle resource, a resource that
+    /// holds handles, or an end of a stream or a future; not a `borrow`.
+    fn is_owned_handle(&self, ty: Type) -> bool {
+        if self.types.end(ty).is_some() {
+            return true;
+        }
+        matches!(self.types.kind(ty), TypeKind::Decl(_))
+            && self
+                .types
+                .resource(ty)
+                .is_some_and(|(d, r)| self.program.handles[d] || r.holds_handles)
+    }
+
+    /// The resources of the package that hold handles (§ 7.12): a field is a handle type,
+    /// or another resource that holds handles. A resource that a world imports is a
+    /// handle already, whatever its fields.
+    fn mark_holders(&mut self) {
+        loop {
+            let mut changed = false;
+            for d in 0..self.types.decls.len() {
+                let DeclKind::Resource(def) = &self.types.decls[d].kind else {
+                    continue;
+                };
+                if def.holds_handles || self.program.handles[d] {
+                    continue;
+                }
+                let fields: Vec<Type> = def.fields.iter().map(|f| f.ty).collect();
+                if fields.iter().any(|&t| self.is_owned_handle(t)) {
+                    if let DeclKind::Resource(def) = &mut self.types.decls[d].kind {
+                        def.holds_handles = true;
+                    }
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
     }
 
     /// 6. Exported functions, and functions of the imported interfaces of the package:
@@ -2450,6 +2514,9 @@ pub(super) fn handle_noun(types: &Types, h: Type) -> &'static str {
     match types.end(h) {
         Some((kind, _)) if kind.is_stream() => "an end of a stream, which is a handle",
         Some(_) => "an end of a future, which is a handle",
+        None if types.resource(h).is_some_and(|(_, r)| r.holds_handles) => {
+            "a resource that holds handles, which is owned like a handle"
+        }
         None => "a handle to a resource of another component",
     }
 }
@@ -2479,9 +2546,8 @@ pub(super) fn handle_in(
         if types.end(t).is_some() {
             return Some(t);
         }
-        if let Some((d, _)) = types.resource(t)
-            && handles[d]
-            && Some(types.decls[d].interface) != except
+        if let Some((d, def)) = types.resource(t)
+            && ((handles[d] && Some(types.decls[d].interface) != except) || def.holds_handles)
         {
             return Some(types.decl_type_of(d));
         }

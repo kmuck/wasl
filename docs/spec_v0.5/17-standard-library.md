@@ -186,7 +186,7 @@ interface http {
   }
 
   resource body {
-    stream: stream_writer<u8>,
+    contents: stream_writer<u8>,
     trailers: future_writer<result<option<types::trailers>, types::error_code>>,
   }
 

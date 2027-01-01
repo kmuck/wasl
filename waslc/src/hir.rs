@@ -187,6 +187,7 @@ pub fn visit_expr(e: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::Convert(expr)
         | ExprKind::Some(expr)
         | ExprKind::Field { expr, .. }
+        | ExprKind::MoveField { expr, .. }
         | ExprKind::Elem { expr, .. }
         | ExprKind::Flag { expr, .. }
         | ExprKind::Try { expr, .. } => visit_expr(expr, f),
@@ -438,6 +439,12 @@ pub enum ExprKind {
     /// `option.none`.
     None,
     /// Field of a record.
+    /// A handle field of a resource that holds handles, used as a value that leaves it
+    /// (§ 7.12): the field is emptied.
+    MoveField {
+        expr: Box<Expr>,
+        field: u32,
+    },
     Field {
         expr: Box<Expr>,
         field: u32,

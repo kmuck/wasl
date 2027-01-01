@@ -358,6 +358,7 @@ impl<'r> Converter<'r> {
             ),
             TypeDefKind::Resource => DeclKind::Resource(ResourceDef {
                 fields: Vec::new(),
+                holds_handles: false,
                 constructor: None,
                 methods: Vec::new(),
                 statics: Vec::new(),

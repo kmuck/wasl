@@ -328,6 +328,9 @@ pub enum DeclKind {
 #[derive(Debug, Default)]
 pub struct ResourceDef {
     pub fields: Vec<FieldDef>,
+    /// Whether a field holds a handle (§ 7.12): the resource is then a handle type
+    /// itself, owned by one place and released with its fields.
+    pub holds_handles: bool,
     pub constructor: Option<usize>,
     pub methods: Vec<(String, usize)>,
     pub statics: Vec<(String, usize)>,

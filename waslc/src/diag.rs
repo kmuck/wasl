@@ -44,6 +44,7 @@ pub enum Code {
     UncarriedEnd,
     AliasCycle,
     TestFileItem,
+    HolderInWit,
     // Names
     UnknownName,
     UnknownFunc,
@@ -128,6 +129,7 @@ impl Code {
             Code::UncarriedEnd => "E0223",
             Code::AliasCycle => "E0225",
             Code::TestFileItem => "E0226",
+            Code::HolderInWit => "E0227",
             Code::UnknownName => "E0300",
             Code::UnknownFunc => "E0301",
             Code::ArgCount => "E0302",
