@@ -67,7 +67,10 @@ pub fn serve(project: &Project, world: &str, addr: SocketAddr, reuse: bool) -> R
             let stream = tokio::select! {
                 () = &mut interrupted => return Ok(()),
                 accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) => stream,
+                    Ok((stream, _)) => {
+                        _ = stream.set_nodelay(true);
+                        stream
+                    }
                     Err(e) => {
                         eprintln!("error: cannot accept a connection: {e}");
                         continue;

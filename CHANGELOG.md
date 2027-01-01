@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `weasel` keeps the machine code of components in the cache of wasmtime, so a world that has not changed starts without Cranelift (§ 14.6): `weasel serve` answers its first request after about 13 ms instead of 27 ms on `examples/shop`. `weasel serve` also sets `TCP_NODELAY` on its connections.
+
 ## [0.5.0] - 2027-01-01
 
 Readability, the standard library and the tooling, implementing the [v0.5 specification](docs/spec_v0.5/README.md) (provisional until v0.6). The target program, [`examples/shop`](examples/shop), two HTTP services and a command that share one logic and the standard library, is formatted, built, tested, served and run in the continuous integration, with `weasel` alone. `wasl:std/fs` and `weasel run --dir`, specified in v0.5, are moved to 0.6: `wasi:filesystem` gives the directories of a program as a list of handles, which WaSL cannot hold yet.

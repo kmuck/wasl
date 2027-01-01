@@ -118,6 +118,12 @@ pub const MAX_INSTANCES: u32 = 1000;
 
 fn config() -> Config {
     let mut config = Config::new();
+    // Compiled code is kept in the cache of wasmtime, keyed by the bytes of the
+    // component and the configuration, so that an unchanged world starts without
+    // Cranelift (§ 14.6). Without a cache directory, every start compiles.
+    if let Ok(cache) = wasmtime::Cache::new(wasmtime::CacheConfig::new()) {
+        config.cache(Some(cache));
+    }
     config
         .wasm_reference_types(true)
         .wasm_function_references(true)
