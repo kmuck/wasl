@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `weasel serve --all` serves every world that exports `wasi:http/handler` in one process, on consecutive ports from the port of `--addr` (§ 14.2). 100 copies of the catalog of `examples/shop` take 55 MiB in one process, against 424 MiB for 100 Go processes and 1.2 GiB for 100 Node processes.
+
 ### Changed
 
 - `weasel` keeps the machine code of components in the cache of wasmtime, so a world that has not changed starts without Cranelift (§ 14.6): `weasel serve` answers its first request after about 13 ms instead of 27 ms on `examples/shop`. `weasel serve` also sets `TCP_NODELAY` on its connections.

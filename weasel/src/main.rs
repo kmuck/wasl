@@ -102,7 +102,12 @@ enum Command {
     /// Serve a world over HTTP, through its export of `wasi:http/handler`
     Serve {
         /// World to serve
-        world: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        world: Option<String>,
+        /// Serve every world that exports `wasi:http/handler`, in one process, on
+        /// consecutive ports from the port of `--addr`
+        #[arg(long)]
+        all: bool,
         /// Address to listen on
         #[arg(long, value_name = "HOST:PORT", default_value = "127.0.0.1:8080")]
         addr: SocketAddr,
@@ -168,9 +173,12 @@ fn run(command: Command) -> Result<ExitCode> {
             let (world, args) = command.split_first().expect("a world");
             return run::run(&Project::load()?, world, args);
         }
-        Command::Serve { world, addr, fresh } => {
-            serve::serve(&Project::load()?, &world, addr, !fresh)?
-        }
+        Command::Serve {
+            world,
+            all: _,
+            addr,
+            fresh,
+        } => serve::serve(&Project::load()?, world.as_deref(), addr, !fresh)?,
         Command::Test { filter } => return test::test(&mut Project::load()?, filter.as_deref()),
         Command::Fmt { check } => return fmt::fmt(check),
         Command::Clean => {

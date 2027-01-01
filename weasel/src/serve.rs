@@ -1,10 +1,11 @@
-//! `weasel serve`: serves a world as an HTTP service, through its export of
-//! `wasi:http/handler` of WASI 0.3 (specification § 14.2). Each request gets an
+//! `weasel serve`: serves a world, or with `--all` every world, as an HTTP service,
+//! through its export of `wasi:http/handler` of WASI 0.3 (specification § 14.2). Each request gets an
 //! instance of its own, which runs until the task of `handle` has ended: one that an
 //! earlier request left, one request after the other, or with `--fresh` a new one.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::channel::oneshot;
@@ -29,69 +30,113 @@ struct Server {
     engine: Engine,
     pre: ProxyPre<Host>,
     reuse: bool,
+    /// The instances kept waiting by every world served, at most `MAX_IDLE`.
+    kept: Arc<AtomicUsize>,
     idle: Mutex<Vec<(Store<Host>, Proxy)>>,
 }
 
-/// Serves the world `world` on `addr` until `weasel` is interrupted. With `reuse`, an
-/// instance whose request has ended serves the next one, with its globals as that
-/// request left them; an instance that trapped is dropped.
-pub fn serve(project: &Project, world: &str, addr: SocketAddr, reuse: bool) -> Result<()> {
+/// Serves the world `world`, or without one every world that exports `wasi:http/handler`,
+/// until `weasel` is interrupted: the first on `addr` and each next one on the next port,
+/// all in this process, sharing one engine (§ 14.2). With
+/// `reuse`, an instance whose request has ended serves the next one, with its globals as
+/// that request left them; an instance that trapped is dropped.
+pub fn serve(project: &Project, world: Option<&str>, addr: SocketAddr, reuse: bool) -> Result<()> {
     let analysis = project.analyze()?;
-    let def = analysis
-        .world(world)
-        .map_err(|d| Error::diagnostic(&d, &project.sources))?;
-    foreign_export(def, "wasi:http/handler")?;
-
+    let worlds: Vec<String> = match world {
+        Some(world) => vec![world.to_string()],
+        None => analysis
+            .worlds()
+            .iter()
+            .filter(|w| foreign_export(w, "wasi:http/handler").is_ok())
+            .map(|w| w.name.clone())
+            .collect(),
+    };
+    if worlds.is_empty() {
+        return Err(Error::new(format!(
+            "no world of `{}` exports `wasi:http/handler`",
+            project.package.name
+        )));
+    }
     let engine = host::serving_engine()?;
-    let component = host::component(&engine, project, &analysis, world)?;
     let linker = host::linker(&engine)?;
-    let pre = linker
-        .instantiate_pre(&component)
-        .and_then(ServicePre::new)
-        .map_err(|e| Error::new(format!("cannot instantiate world `{world}`: {e:#}")))?;
-    let server = Arc::new(Server {
-        engine,
-        pre: ProxyPre::P3(pre),
-        reuse,
-        idle: Mutex::new(Vec::new()),
-    });
+    let kept = Arc::new(AtomicUsize::new(0));
+    let mut servers = Vec::new();
+    for (i, world) in worlds.iter().enumerate() {
+        let def = analysis
+            .world(world)
+            .map_err(|d| Error::diagnostic(&d, &project.sources))?;
+        foreign_export(def, "wasi:http/handler")?;
+        let component = host::component(&engine, project, &analysis, world)?;
+        let pre = linker
+            .instantiate_pre(&component)
+            .and_then(ServicePre::new)
+            .map_err(|e| Error::new(format!("cannot instantiate world `{world}`: {e:#}")))?;
+        let mut world_addr = addr;
+        // Port 0 lets the system choose a port for each world.
+        if addr.port() != 0 {
+            let port = u16::try_from(usize::from(addr.port()) + i)
+                .map_err(|_| Error::new(format!("no port left for world `{world}`")))?;
+            world_addr.set_port(port);
+        }
+        let server = Arc::new(Server {
+            engine: engine.clone(),
+            pre: ProxyPre::P3(pre),
+            reuse,
+            kept: kept.clone(),
+            idle: Mutex::new(Vec::new()),
+        });
+        servers.push((world.clone(), world_addr, server));
+    }
 
     host::block_on(async move {
-        let listener =
-            listen(addr).map_err(|e| Error::new(format!("cannot listen on {addr}: {e}")))?;
-        let interrupted = interrupted()?;
-        tokio::pin!(interrupted);
-        let local = listener.local_addr().unwrap_or(addr);
-        eprintln!("Serving `{world}` on http://{local}");
-        loop {
-            let stream = tokio::select! {
-                () = &mut interrupted => return Ok(()),
-                accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) => {
-                        _ = stream.set_nodelay(true);
-                        stream
-                    }
-                    Err(e) => {
-                        eprintln!("error: cannot accept a connection: {e}");
-                        continue;
-                    }
-                },
-            };
-            let server = server.clone();
-            tokio::spawn(async move {
-                let service = hyper::service::service_fn(move |request| {
-                    let server = server.clone();
-                    async move { Ok::<_, Infallible>(server.handle(request).await) }
-                });
-                // A connection that fails, such as a client that leaves, ends quietly:
-                // errors of the component are printed by `handle`.
-                _ = http1::Builder::new()
-                    .keep_alive(true)
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
-            });
+        let mut listeners = Vec::new();
+        for (world, addr, server) in servers {
+            let listener =
+                listen(addr).map_err(|e| Error::new(format!("cannot listen on {addr}: {e}")))?;
+            let local = listener.local_addr().unwrap_or(addr);
+            eprintln!("Serving `{world}` on http://{local}");
+            listeners.push((listener, server));
         }
+        let interrupted = interrupted()?;
+        let accepting: Vec<_> = listeners
+            .into_iter()
+            .map(|(listener, server)| tokio::spawn(accept(listener, server)))
+            .collect();
+        interrupted.await;
+        for task in accepting {
+            task.abort();
+        }
+        Ok(())
     })?
+}
+
+/// Accepts the connections of one world, and serves each in a task of its own.
+async fn accept(listener: tokio::net::TcpListener, server: Arc<Server>) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => {
+                _ = stream.set_nodelay(true);
+                stream
+            }
+            Err(e) => {
+                eprintln!("error: cannot accept a connection: {e}");
+                continue;
+            }
+        };
+        let server = server.clone();
+        tokio::spawn(async move {
+            let service = hyper::service::service_fn(move |request| {
+                let server = server.clone();
+                async move { Ok::<_, Infallible>(server.handle(request).await) }
+            });
+            // A connection that fails, such as a client that leaves, ends quietly:
+            // errors of the component are printed by `handle`.
+            _ = http1::Builder::new()
+                .keep_alive(true)
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+        });
+    }
 }
 
 /// A future that resolves when `weasel` is interrupted (Ctrl-C, `SIGINT`) or asked to
@@ -181,6 +226,9 @@ impl Server {
         } else {
             None
         };
+        if idle.is_some() {
+            self.kept.fetch_sub(1, Ordering::Relaxed);
+        }
         let (mut store, proxy) = match idle {
             Some(instance) => instance,
             None => {
@@ -204,17 +252,18 @@ impl Server {
             })
             .await??;
         if self.reuse {
-            let mut idle = self.idle.lock().unwrap();
             // The instances kept take slots of the pooling allocator (§ 14.6).
-            if idle.len() < MAX_IDLE {
-                idle.push((store, proxy));
+            if self.kept.fetch_add(1, Ordering::Relaxed) < MAX_IDLE {
+                self.idle.lock().unwrap().push((store, proxy));
+            } else {
+                self.kept.fetch_sub(1, Ordering::Relaxed);
             }
         }
         Ok(())
     }
 }
 
-/// The most instances kept waiting for a request.
+/// The most instances kept waiting for a request, for all the worlds served.
 const MAX_IDLE: usize = (host::MAX_INSTANCES / 4) as usize;
 
 /// Prints the error of a request on standard error.
