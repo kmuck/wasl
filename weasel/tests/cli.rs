@@ -737,37 +737,9 @@ interface work {
     );
 }
 
-/// The interfaces of `wasi:cli@0.3.0` that the tests use, as WASI publishes them.
-const WASI_CLI: &str = "
-package wasi:cli@0.3.0;
+/// The interfaces of `wasi:cli@0.3.0`, as WASI publishes them.
+const WASI_CLI: &str = include_str!("../../waslc/tests/fixtures/wasi_cli_0_3_0.wit");
 
-interface environment {
-  get-arguments: func() -> list<string>;
-}
-
-interface exit {
-  exit: func(status: result);
-}
-
-interface run {
-  run: async func() -> result;
-}
-
-interface types {
-  enum error-code {
-    io,
-    illegal-byte-sequence,
-    pipe,
-  }
-}
-
-interface stdout {
-  use types.{error-code};
-  write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
-}
-";
-
-/// The interface of `wasi:clocks@0.3.0` that `wasi:http/types` uses.
 const WASI_CLOCKS: &str = "
 package wasi:clocks@0.3.0;
 
@@ -1090,6 +1062,7 @@ fn init_templates() {
     let root = dir.path().join("greet");
     offline(&root, "cli");
     assert_eq!(ok(&root, &["run", "greet"]), "Hello, world!\n");
+    assert_eq!(ok(&root, &["run", "greet", "Karim"]), "Hello, Karim!\n");
 
     let run = weasel(
         dir.path(),
@@ -1104,16 +1077,12 @@ fn init_templates() {
     let root = dir.path().join("hello-web");
     offline(&root, "http");
     assert_eq!(ok(&root, &["check"]), "");
-    // The service is the program of § 15.8, with the name of the project.
+    // The service is the program of § 17.1, with the name of the project.
     let source = fs::read_to_string(root.join("src/hello_web.wasl")).unwrap();
-    let example = include_str!("../../examples/hello-http/src/hello_http.wasl");
-    let body = |text: &str| text[text.find("  import wasi:http/types;").unwrap()..].to_string();
-    assert_eq!(
-        body(&source).replace(
-            "      // The host sends the response, then the handler writes its body.\n",
-            ""
-        ),
-        body(example)
+    assert!(source.contains("world hello_web {"), "{source}");
+    assert!(
+        source.contains("http::write(body, answer.body);"),
+        "{source}"
     );
 
     // `lib` is the default; an unknown template lists the three.

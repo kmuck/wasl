@@ -34,7 +34,7 @@ interface shop_test {
 
   func order_from_json() -> result<_, string> {
     local order = shop::order_from_json(
-      "{\"customer\": \"ada\", \"lines\": [{\"product_id\": 2, \"quantity\": 2}]}",
+      "{\"customer\": \"ada\", \"lines\": [{\"product_id\": 2, \"quantity\": 2}]}"
     )?;
     local expected = shop::order {
       customer: "ada",

@@ -1,0 +1,103 @@
+// The interfaces of `wasi:cli@0.3.0`, as WASI publishes them, without their
+// documentation and their worlds, for the tests of the standard library.
+package wasi:cli@0.3.0;
+
+@since(version = 0.3.0)
+interface environment {
+  @since(version = 0.3.0)
+  get-environment: func() -> list<tuple<string, string>>;
+
+  @since(version = 0.3.0)
+  get-arguments: func() -> list<string>;
+
+  @since(version = 0.3.0)
+  get-initial-cwd: func() -> option<string>;
+}
+
+@since(version = 0.3.0)
+interface exit {
+  @since(version = 0.3.0)
+  exit: func(status: result);
+
+  @since(version = 0.3.0)
+  exit-with-code: func(status-code: u8);
+}
+
+@since(version = 0.3.0)
+interface run {
+  @since(version = 0.3.0)
+  run: async func() -> result;
+}
+
+@since(version = 0.3.0)
+interface types {
+  @since(version = 0.3.0)
+  enum error-code {
+    io,
+    illegal-byte-sequence,
+    pipe,
+  }
+}
+
+@since(version = 0.3.0)
+interface stdin {
+  use types.{error-code};
+
+  @since(version = 0.3.0)
+  read-via-stream: func() -> tuple<stream<u8>, future<result<_, error-code>>>;
+}
+
+@since(version = 0.3.0)
+interface stdout {
+  use types.{error-code};
+
+  @since(version = 0.3.0)
+  write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
+}
+
+@since(version = 0.3.0)
+interface stderr {
+  use types.{error-code};
+
+  @since(version = 0.3.0)
+  write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
+}
+
+@since(version = 0.3.0)
+interface terminal-input {
+  @since(version = 0.3.0)
+  resource terminal-input;
+}
+
+@since(version = 0.3.0)
+interface terminal-output {
+  @since(version = 0.3.0)
+  resource terminal-output;
+}
+
+@since(version = 0.3.0)
+interface terminal-stdin {
+  @since(version = 0.3.0)
+  use terminal-input.{terminal-input};
+
+  @since(version = 0.3.0)
+  get-terminal-stdin: func() -> option<terminal-input>;
+}
+
+@since(version = 0.3.0)
+interface terminal-stdout {
+  @since(version = 0.3.0)
+  use terminal-output.{terminal-output};
+
+  @since(version = 0.3.0)
+  get-terminal-stdout: func() -> option<terminal-output>;
+}
+
+@since(version = 0.3.0)
+interface terminal-stderr {
+  @since(version = 0.3.0)
+  use terminal-output.{terminal-output};
+
+  @since(version = 0.3.0)
+  get-terminal-stderr: func() -> option<terminal-output>;
+}

@@ -94,12 +94,8 @@ pub fn analyze(
     // The files of the package, then those of the standard library (§ 3.5).
     let mut items = Vec::new();
     let mut errors = Vec::new();
-    let files = sources
-        .ids()
-        .map(|id| (id, sources.get(id)))
-        .chain(source::library().iter().map(|(id, file)| (*id, file)));
-    for (id, file) in files {
-        match lexer::tokenize(id, &file.text).and_then(parser::parse) {
+    for id in sources.ids() {
+        match lexer::tokenize(id, &sources.get(id).text).and_then(parser::parse) {
             Ok(file) => items.extend(file),
             Err(d) => errors.push(d),
         }
@@ -107,6 +103,32 @@ pub fn analyze(
     if !errors.is_empty() {
         return Err(errors);
     }
+    let used: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            ast::Item::Use(u)
+                if u.iface.namespace.name == "wasl" && u.iface.package.name == "std" =>
+            {
+                Some(u.iface.name.name.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let needed = source::library_needed(&used);
+    let mut library = Vec::new();
+    for (id, file) in source::library() {
+        if !needed.contains(id) {
+            continue;
+        }
+        match lexer::tokenize(*id, &file.text).and_then(parser::parse) {
+            Ok(file) => library.extend(file),
+            Err(d) => errors.push(d),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    items.extend(library);
     let program = sema::analyze(&items, deps, &mut errors).map_err(|d| vec![d])?;
     if !errors.is_empty() {
         return Err(errors);

@@ -25,8 +25,61 @@ impl FileId {
     }
 }
 
-/// The source files of `wasl:std` (chapter 17), shipped inside the compiler.
-const STD: &[(&str, &str)] = &[("wasl:std/text.wasl", include_str!("../std/text.wasl"))];
+/// The source files of `wasl:std` (chapter 17), shipped inside the compiler: each with
+/// the interfaces it declares and those of other files that its code calls.
+const STD: &[(&str, &str, &[&str], &[&str])] = &[
+    (
+        "wasl:std/internal.wasl",
+        include_str!("../std/internal.wasl"),
+        &["internal"],
+        &["text"],
+    ),
+    (
+        "wasl:std/text.wasl",
+        include_str!("../std/text.wasl"),
+        &["text"],
+        &["internal"],
+    ),
+    (
+        "wasl:std/json.wasl",
+        include_str!("../std/json.wasl"),
+        &["json"],
+        &["text", "internal"],
+    ),
+    (
+        "wasl:std/http.wasl",
+        include_str!("../std/http.wasl"),
+        &["http"],
+        &["text", "internal"],
+    ),
+    (
+        "wasl:std/cli.wasl",
+        include_str!("../std/cli.wasl"),
+        &["cli"],
+        &["internal"],
+    ),
+];
+
+/// The files of the standard library that a package needs (§ 3.5): those that declare
+/// the interfaces it names with `use`, and the files their code calls. A file that is
+/// not needed is not analyzed, so that `wasl:std/http` needs `wasi:http` only in the
+/// projects that use it.
+pub fn library_needed(used: &[&str]) -> Vec<FileId> {
+    let mut names: Vec<&str> = used.to_vec();
+    let mut needed = vec![false; STD.len()];
+    while let Some(name) = names.pop() {
+        for (k, (_, _, interfaces, needs)) in STD.iter().enumerate() {
+            if !needed[k] && interfaces.contains(&name) {
+                needed[k] = true;
+                names.extend(needs.iter());
+            }
+        }
+    }
+    (0..STD.len())
+        .filter(|&k| needed[k])
+        .map(|k| FileId(LIBRARY + k as u32))
+        .collect()
+}
 
 /// The files of the standard library, with their ids.
 pub fn library() -> &'static [(FileId, SourceFile)] {
@@ -34,7 +87,7 @@ pub fn library() -> &'static [(FileId, SourceFile)] {
     FILES.get_or_init(|| {
         STD.iter()
             .enumerate()
-            .map(|(k, (path, text))| {
+            .map(|(k, (path, text, _, _))| {
                 (
                     FileId(LIBRARY + k as u32),
                     SourceFile::new(path.into(), text.to_string()),

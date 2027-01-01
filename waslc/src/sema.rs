@@ -312,6 +312,17 @@ impl<'a> Analyzer<'a> {
                 let InterfaceRef::Foreign(f) = &item.iface else {
                     continue;
                 };
+                if is_std(f) {
+                    return err(
+                        Code::ForeignExport,
+                        item.iface.span(),
+                        format!(
+                            "`{}` is an interface of the standard library, which a world never imports or exports: its functions are compiled into the component that calls them (§ 3.5); name it with `use {};` in the files that call it",
+                            f.display(),
+                            f.display()
+                        ),
+                    );
+                }
                 let id = foreign_interface(self.deps, f)?;
                 if !self.named_foreign.iter().any(|(i, _)| *i == id) {
                     self.named_foreign.push((id, item.iface.span()));

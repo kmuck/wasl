@@ -84,16 +84,18 @@ With these, every WIT type except `map<K, V>`, `error-context`, and `stream` and
 - `for (x in xs)` on lists (§ 9.10);
 - bodies without braces: a single simple statement after `if`, `else`, `while` and `for` (§ 5.3);
 - built-in functions written `type.f(…)`, with `T.to_string` and `T.parse` on integers (§ 8.17);
-- call statements that discard their value, without `_ =` (§ 9.6).
-
-**Added in 0.5** (*specified, not available yet*):
-
+- call statements that discard their value, without `_ =` (§ 9.6);
 - structural `==` on records, tuples, lists, variants, options and results (§ 8.3);
 - type aliases, `type name = T;` (§ 7.14), and doc comments, `///` (§ 4.2);
 - `use` and `use … as`, which name the interfaces of other packages in a file (§ 6.6);
 - resources of the package that hold handles, such as the writable ends of a stream, released with the resource (§ 7.12);
-- the standard library `wasl:std`: `text`, `json`, and `http`, `cli` and `fs`, helpers over the types of WASI for the entry points that a world exports (§ 2.9, chapter 17);
-- `weasel build --all`, `weasel test` with the tests of `tests/`, `weasel fmt` and `fmt --check`, `weasel run --dir` (§ 3.6, § 14.2).
+- the standard library `wasl:std`: `text`, `json`, and `http` and `cli`, helpers over the types of WASI for the entry points that a world exports (§ 2.9, chapter 17);
+- `weasel test` with the tests of `tests/` (§ 3.6, § 14.2).
+
+**Added in 0.5** (*specified, not available yet*):
+
+- `wasl:std/fs` (§ 17.6) and `weasel run --dir`;
+- `weasel build --all`, `weasel fmt` and `fmt --check` (§ 14.2).
 
 **Not yet available** ([ROADMAP.md](../../ROADMAP.md), chapter 16): libraries written by users, concurrency inside a task (`async f(x)`, § 16), cancellation, string formatting, a growable list and `map<K, V>`, outgoing HTTP requests in the standard library.
 

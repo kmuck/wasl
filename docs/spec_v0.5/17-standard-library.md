@@ -1,6 +1,6 @@
 # 17. Standard library
 
-*Available in part:* the library itself and `text` (§ 17.2). The other interfaces are *specified, not available yet*.
+*Available in part:* `text`, `json`, `http` and `cli` (§ 17.2 to § 17.5). `fs` (§ 17.6) is *specified, not available yet*.
 
 The standard library is the package `wasl:std`, written in WaSL, shipped inside `weasel` and versioned with the compiler: `weasel` 0.5 ships `wasl:std@0.5.0`. Every project depends on it without declaring it (§ 3.5), and a file names one of its interfaces with `use` (§ 6.6):
 
@@ -149,8 +149,8 @@ interface json {
 ```
 
 - `value` is the JSON value of RFC 8259. It is a recursive type, so it never appears in the WIT (E0208): a function of an exported interface takes or returns the JSON **text**, a `string`, and converts it inside.
-- `parse(s)` reads one JSON value, with whitespace around it, as RFC 8259 defines it. The fields of an object keep their order; a name that appears twice keeps both. A number becomes an `f64`: exactly the nearest one when it has at most 15 significant digits and an exponent from `-22` to `22`, which covers integers up to 2⁵³ and the usual decimals, and within one unit in the last place otherwise. Anything else is `result.err` with a message that gives the position in bytes: `"expected `:` at 12"`.
-- `stringify(v)` writes `v` on one line, without spaces, with the fields in their order. A number that is an integer of at most 2⁵³ is written without decimal part (`3`, not `3.0`); another number is written with 17 significant digits, `0.10000000000000001` for `0.1`, which reads back as the same `f64` within one unit in the last place; NaN and the infinities, which JSON does not have, are written `null`. Strings are escaped as RFC 8259 requires, and the other characters are written as they are.
+- `parse(s)` reads one JSON value, with whitespace around it, as RFC 8259 defines it. The fields of an object keep their order; a name that appears twice keeps both. A number becomes an `f64`: exactly the nearest one when it has at most 15 significant digits and an exponent from `-22` to `22`, which covers integers up to 2⁵³ and the usual decimals, and a close one otherwise, which can differ from the nearest in its last digits near the limits of `f64`. Anything else is `result.err` with a message that gives the position in bytes: `"expected `:` at 12"`.
+- `stringify(v)` writes `v` on one line, without spaces, with the fields in their order. A number that is an integer of at most 2⁵³ is written without decimal part (`3`, not `3.0`); another number is written with the fewest of 15, 16 or 17 significant digits that `parse` reads back as the same `f64`, `0.1`, `2.5e21` or `1e-7`, and with an exponent below `-6` or from `17` up; NaN and the infinities, which JSON does not have, are written `null`. Strings are escaped as RFC 8259 requires, and the other characters are written as they are.
 - `field(v, name)` is the value of the first field named `name` when `v` is an object, `option.none` otherwise. The `as_…` functions return the payload when `v` has that case; `as_u64` when `v` is a number that is an integer from `0` to 2⁵³, the integers that an `f64` holds exactly. `from_u64(n)` is `number(f64(n))` (§ 10.5).
 
 Reading a record from JSON is written by hand, with `?` on each field:
@@ -302,6 +302,8 @@ interface count {
 ```
 
 ## 17.6 `fs`
+
+*Specified, not available yet.*
 
 ```wasl
 interface fs {

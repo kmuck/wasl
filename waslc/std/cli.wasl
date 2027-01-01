@@ -1,0 +1,81 @@
+// The standard library `wasl:std` (docs/spec_v0.5, chapter 17): helpers for the `run`
+// of `wasi:cli/run`, over `wasi:cli` 0.3.
+
+use wasi:cli/environment;
+use wasi:cli/stdin;
+use wasi:cli/stdout;
+use wasi:cli/stderr;
+use wasi:cli/types;
+
+/// Helpers for a command (§ 17.5). A world that uses one imports the interfaces of
+/// `wasi:cli` that it calls: `environment`, `stdin`, `stdout` or `stderr`, and `types`.
+interface cli {
+  /// The arguments of the command, its own name first.
+  func args() -> list<string> {
+    return environment::get_arguments();
+  }
+
+  /// The value of the environment variable `name`.
+  func env(name: string) -> option<string> {
+    for (pair in environment::get_environment()) {
+      local (key, value) = pair;
+      if (key == name) return option.some(value);
+    }
+    return option.none;
+  }
+
+  /// Writes `s` on the standard output, and waits until the host has taken it.
+  async func print(s: string) {
+    local (rx: stream<u8>, tx: stream_writer<u8>) = stream.new();
+    local done = stdout::write_via_stream(rx);
+    stream.write(tx, string.bytes(s));
+    stream.close(tx);
+    future.read(done);
+  }
+
+  /// Writes `s` on the standard error, and waits until the host has taken it.
+  async func eprint(s: string) {
+    local (rx: stream<u8>, tx: stream_writer<u8>) = stream.new();
+    local done = stderr::write_via_stream(rx);
+    stream.write(tx, string.bytes(s));
+    stream.close(tx);
+    future.read(done);
+  }
+
+  /// Reads the standard input to its end, as UTF-8 text.
+  async func read_all() -> result<string, string> {
+    local (input: stream<u8>, done: future<result<_, types::error_code>>) =
+      stdin::read_via_stream();
+    local buf: list<mut u8> = list.filled(1024, 0);
+    local n: u32 = 0;
+    while (true) {
+      match (stream.read(input, 65536)) {
+        case some(chunk) {
+          buf = internal::append(buf, n, chunk);
+          n = n + list.len(chunk);
+        }
+        case none {
+          break;
+        }
+      }
+    }
+    match (future.read(done)) {
+      case ok {
+      }
+      case err {
+        return result.err("cannot read the standard input");
+      }
+    }
+    match (string.from_bytes(internal::prefix(buf, n))) {
+      case some(s) { return result.ok(s); }
+      case none { return result.err("the standard input is not UTF-8"); }
+    }
+  }
+
+  /// Writes `error: <message>` on the standard error, and returns the error of
+  /// `wasi:cli/run`, with which the command exits with the code 1.
+  async func fail(message: string) -> result {
+    eprint("error: " + message + "\n");
+    return result.err;
+  }
+}
