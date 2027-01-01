@@ -1113,7 +1113,7 @@ What the program shows:
 - **Tuples of handles.** `stream.new()`, `future.new()` and `types::response::new(…)` return tuples that hold handles, destructured at once (§ 9.4). The future that `response::new` returns, which reports when the body has been sent, is not needed: `_` releases it at once.
 - **Moves.** `body` and `trailers` move into `types::response::new`, and `response` into `task.return`. `body_tx` is closed explicitly, and `trailers_tx` moves into `future.write`, so nothing is left to release but `request`, at the end of `handle` (§ 9.9).
 - **A future must be written.** `trailers_tx` writes `result.ok(option.none)`, no trailers: releasing it without a value would trap (§ 10.7).
-- **One instance per request.** `weasel serve` gives each request its own instance (§ 14.2), so two requests never wait for each other, although the component of 0.4 runs one async task at a time (§ 13.13).
+- **One request at a time per instance.** `weasel serve` gives each request an instance that no other request is using (§ 14.2), so two requests never wait for each other, although the component of 0.4 runs one async task at a time (§ 13.13).
 
 ## 15.9 Invalid programs of 0.4
 

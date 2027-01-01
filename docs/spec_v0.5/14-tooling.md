@@ -145,14 +145,15 @@ weasel run hello
 # Hello, world!
 ```
 
-### `weasel serve <world> [--addr <host>:<port>] [--reuse]`
+### `weasel serve <world> [--addr <host>:<port>] [--fresh]`
 
 Compiles the world `<world>` in memory and serves it as an HTTP service: each request is given to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3 (§ 17.1). Nothing is written to `build/`.
 
 - The world must export `wasi:http/handler`: ``error: world `app` does not export `wasi:http/handler`; its exports are `math` ``.
 - The service listens on `127.0.0.1:8080`, or on the address of `--addr`, and prints ``Serving `hello_http` on http://127.0.0.1:8080`` on standard error, once it accepts connections. With the port `0`, the system chooses a free port, which this line shows. The service runs until it is interrupted (`SIGINT`, Ctrl-C) or asked to terminate (`SIGTERM`), then exits with the code `0`.
-- **Each request gets a new instance**, which no other request uses: globals start from their initial values for every request, and a request never waits for another one (§ 13.13). The instance lives until the task of `handle` has ended, after its response, while it writes the body.
-- With `--reuse`, a request gets an instance whose task has ended, if there is one, and a new instance otherwise. An instance still serves one request at a time, so a request never waits for another one, but its **globals keep the values that its earlier requests left**: a counter goes on counting. An instance that trapped is never reused. The option saves the instantiation of each request, a large part of its cost; it suits a service whose globals are constants or caches. At most 250 instances wait for a request.
+- **Each instance serves one request at a time**: a request never waits for another one (§ 13.13). The instance lives until the task of `handle` has ended, after its response, while it writes the body.
+- A request gets an instance whose task has ended, if there is one, and a new instance otherwise, which saves the instantiation of each request, a large part of its cost. Its **globals keep the values that its earlier requests left**: a counter goes on counting, so globals suit constants and caches. An instance that trapped is never reused. At most 250 instances wait for a request.
+- With `--fresh`, each request gets a new instance, which no other request uses: globals start from their initial values for every request.
 - A trap ends the request, which receives the status 500 without a body if no response was delivered yet; after the response, the body ends where the trap happened. The trap is printed on standard error (``error: request `GET /` trapped: integer divide by zero``), and the service goes on.
 - When `handle` returns `result.err(e)`, the request receives the status 500 without a body, and the error is printed on standard error (``error: request `GET /` failed: internal error: boom``).
 - The standard output and error of the component go to the standard error of `weasel`. Imports are composed as for `call`, and the component has no access to the network either.

@@ -1,7 +1,7 @@
 //! `weasel serve`: serves a world as an HTTP service, through its export of
 //! `wasi:http/handler` of WASI 0.3 (specification § 14.2). Each request gets an
-//! instance of its own, which runs until the task of `handle` has ended: a new one, or
-//! with `--reuse` one that an earlier request left, one request after the other.
+//! instance of its own, which runs until the task of `handle` has ended: one that an
+//! earlier request left, one request after the other, or with `--fresh` a new one.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -24,7 +24,7 @@ use crate::project::Project;
 use crate::run::foreign_export;
 
 /// What every request needs: the engine and the component, ready to be instantiated,
-/// and with `--reuse`, the instances that have served a request and wait for another.
+/// and unless `--fresh` is given, the instances that have served a request and wait for another.
 struct Server {
     engine: Engine,
     pre: ProxyPre<Host>,
@@ -211,7 +211,7 @@ impl Server {
     }
 }
 
-/// The most instances that `--reuse` keeps waiting for a request.
+/// The most instances kept waiting for a request.
 const MAX_IDLE: usize = (host::MAX_INSTANCES / 4) as usize;
 
 /// Prints the error of a request on standard error.

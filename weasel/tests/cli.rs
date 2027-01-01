@@ -1007,7 +1007,7 @@ fn serve_reuse() {
 
     let dir = wasi_project(SERVICE);
     let mut child = Command::new(env!("CARGO_BIN_EXE_weasel"))
-        .args(["serve", "service", "--addr", "127.0.0.1:0", "--reuse"])
+        .args(["serve", "service", "--addr", "127.0.0.1:0"])
         .current_dir(dir.path())
         .stderr(Stdio::piped())
         .spawn()
@@ -1020,8 +1020,8 @@ fn serve_reuse() {
         .unwrap_or_else(|| panic!("{line}"))
         .trim()
         .to_string();
-    // With `--reuse`, the next request goes to the instance of the last one, whose
-    // global goes on counting.
+    // The next request goes to the instance of the last one, whose global goes on
+    // counting.
     assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
     assert_eq!(get(&addr, "/count"), (200, "Hello, 2\n".to_string()));
     assert_eq!(get(&addr, "/karim"), (200, "Hello, /karim!\n".to_string()));
@@ -1047,7 +1047,7 @@ fn serve() {
     );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_weasel"))
-        .args(["serve", "service", "--addr", "127.0.0.1:0"])
+        .args(["serve", "service", "--addr", "127.0.0.1:0", "--fresh"])
         .current_dir(dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1067,9 +1067,9 @@ fn serve() {
     assert_eq!(get(&addr, "/err"), (500, String::new()));
     // A trap after the response ends its body.
     assert_eq!(get(&addr, "/late"), (200, "Hello, ".to_string()));
-    // Each request has its own instance: the service goes on after a trap.
+    // The service goes on after a trap.
     assert_eq!(get(&addr, "/again"), (200, "Hello, /again!\n".to_string()));
-    // A new instance for each request: the global starts again.
+    // With `--fresh`, a new instance for each request: the global starts again.
     assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
     assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
 
