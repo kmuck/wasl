@@ -1316,3 +1316,51 @@ interface print_test {
     assert_eq!(run.stdout, "ok    print_test::prints\n\n1 passed\n");
     assert_eq!(run.stderr, "hello\n");
 }
+
+/// `weasel serve --all` (§ 14.2): every world that exports `wasi:http/handler`, in one
+/// process, each with its own instances and globals; the other worlds are left out.
+#[cfg(unix)]
+#[test]
+fn serve_all() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let source = SERVICE.to_string()
+        + &SERVICE[SERVICE.find("world service {").unwrap()..SERVICE.find("world lib").unwrap()]
+            .replace("world service {", "world second {");
+    let dir = wasi_project(&source);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weasel"))
+        .args(["serve", "--all", "--addr", "127.0.0.1:0"])
+        .current_dir(dir.path())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut addrs = Vec::new();
+    for world in ["service", "second"] {
+        let mut line = String::new();
+        stderr.read_line(&mut line).unwrap();
+        let addr = line
+            .strip_prefix(&format!("Serving `{world}` on http://"))
+            .unwrap_or_else(|| panic!("{line}"))
+            .trim()
+            .to_string();
+        addrs.push(addr);
+    }
+    assert_eq!(get(&addrs[0], "/count"), (200, "Hello, 1\n".to_string()));
+    assert_eq!(get(&addrs[0], "/count"), (200, "Hello, 2\n".to_string()));
+    // Each world has its own instances, so its own globals.
+    assert_eq!(get(&addrs[1], "/count"), (200, "Hello, 1\n".to_string()));
+    assert_eq!(
+        get(&addrs[1], "/karim"),
+        (200, "Hello, /karim!\n".to_string())
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let dir = wasi_project(&SERVICE[SERVICE.find("world lib").unwrap()..]);
+    assert_eq!(
+        fails(dir.path(), &["serve", "--all"]),
+        "error: no world of `app` exports `wasi:http/handler`\n"
+    );
+}

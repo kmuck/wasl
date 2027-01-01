@@ -145,11 +145,12 @@ weasel run hello
 # Hello, world!
 ```
 
-### `weasel serve <world> [--addr <host>:<port>] [--fresh]`
+### `weasel serve (<world> | --all) [--addr <host>:<port>] [--fresh]`
 
 Compiles the world `<world>` in memory and serves it as an HTTP service: each request is given to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3 (§ 17.1). Nothing is written to `build/`.
 
 - The world must export `wasi:http/handler`: ``error: world `app` does not export `wasi:http/handler`; its exports are `math` ``.
+- With `--all` instead of a world, **every world of the package that exports `wasi:http/handler` is served, in one process**: the first world (in the order of the files and of the worlds in them) on the port of the address, each next one on the next port, with one line `Serving` each. The other worlds are left out; a package without such a world is an error (``error: no world of `shop` exports `wasi:http/handler` ``). Each world keeps its own instances, so its own globals; the worlds share the engine and its pool (§ 14.6), and the 250 instances that wait for a request are shared between them. With the port `0`, each world gets a free port of its own.
 - The service listens on `127.0.0.1:8080`, or on the address of `--addr`, and prints ``Serving `hello_http` on http://127.0.0.1:8080`` on standard error, once it accepts connections. With the port `0`, the system chooses a free port, which this line shows. The service runs until it is interrupted (`SIGINT`, Ctrl-C) or asked to terminate (`SIGTERM`), then exits with the code `0`.
 - **Each instance serves one request at a time**: a request never waits for another one (§ 13.13). The instance lives until the task of `handle` has ended, after its response, while it writes the body.
 - A request gets an instance whose task has ended, if there is one, and a new instance otherwise, which saves the instantiation of each request, a large part of its cost. Its **globals keep the values that its earlier requests left**: a counter goes on counting, so globals suit constants and caches. An instance that trapped is never reused. At most 250 instances wait for a request.
@@ -251,7 +252,7 @@ The following commands are planned ([ROADMAP.md](../../ROADMAP.md)):
 |---|---|
 | `weasel publish` | publish a component or a WIT package with wasm-pkg-tools, once the specification is stable |
 
-`weasel run` and `weasel serve`, planned in 0.3, are available in 0.4 (§ 14.2). Like `build`, they always take the world explicitly. `weasel test`, `weasel build --all` and `weasel fmt` are available in 0.5 (§ 14.2).
+`weasel run` and `weasel serve`, planned in 0.3, are available in 0.4 (§ 14.2). Like `build`, they always take the world explicitly. `weasel test`, `weasel build --all`, `weasel serve --all` and `weasel fmt` are available in 0.5 (§ 14.2).
 
 ## 14.5 Values in `weasel call`
 
@@ -280,4 +281,4 @@ The following commands are planned ([ROADMAP.md](../../ROADMAP.md)):
 
 ## 14.6 Runtime configuration
 
-`weasel` creates the wasmtime engine with the WasmGC proposal and its prerequisites enabled (chapter 12), for every component, whether it uses heap types or not. For `weasel serve`, the engine uses the pooling allocator of wasmtime, which keeps the memories, tables, GC heaps and stacks of up to 1000 instances ready, so that creating an instance for a request is cheap; more than 1000 requests at once receive the status 500. When the system cannot reserve the address space the pool needs, `weasel serve` allocates each instance on demand instead. The async features of the Component Model that WASI 0.3 needs are enabled too; they are enabled by default in wasmtime since version 46. No feature beyond WASI 0.3, such as stackful tasks or threads of the Component Model, is enabled.
+`weasel` creates the wasmtime engine with the WasmGC proposal and its prerequisites enabled (chapter 12), for every component, whether it uses heap types or not. For `weasel serve`, the engine uses the pooling allocator of wasmtime, which keeps the memories, tables, GC heaps and stacks of up to 1000 instances ready, so that creating an instance for a request is cheap; more than 1000 requests at once receive the status 500. When the system cannot reserve the address space the pool needs, `weasel serve` allocates each instance on demand instead. The machine code that wasmtime compiles for a component is kept in the cache of wasmtime (`~/.cache/wasmtime` on Linux), keyed by the bytes of the component and the configuration of the engine: a world that has not changed starts without being compiled again. The async features of the Component Model that WASI 0.3 needs are enabled too; they are enabled by default in wasmtime since version 46. No feature beyond WASI 0.3, such as stackful tasks or threads of the Component Model, is enabled.

@@ -14,7 +14,7 @@ Every command except `init` must be run from the **root of a WaSL project**, the
 | `weasel wit` | Prints the WIT of the package |
 | `weasel call <world> <function> [args…]` | Calls a function exported by a world |
 | `weasel run <world> [args…]` | Runs a world as a command, through its export of `wasi:cli/run` |
-| `weasel serve <world> [--addr <host>:<port>]` | Serves a world over HTTP, through its export of `wasi:http/handler` |
+| `weasel serve (<world> \| --all) [--addr <host>:<port>] [--fresh]` | Serves a world, or every HTTP world in one process, through its export of `wasi:http/handler` |
 | `weasel test [<filter>]` | Runs the tests of `tests/`, each in a new instance |
 | `weasel clean` | Removes the `build/` directory |
 
@@ -84,6 +84,7 @@ Compiles a world in memory and serves it over HTTP: each request goes to the `ha
 weasel serve hello_http &                   # Serving `hello_http` on http://127.0.0.1:8080
 curl http://127.0.0.1:8080/karim            # Hello, /karim!
 weasel serve hello_http --addr 0.0.0.0:3000
+weasel serve --all --addr 127.0.0.1:9000     # every HTTP world, on ports 9000, 9001…
 ```
 
 ### `weasel test`
@@ -160,7 +161,7 @@ weasel/
 │   ├── init.rs        # weasel init
 │   ├── call.rs        # weasel call: function lookup, arguments, results
 │   ├── run.rs         # weasel run: commands of wasi:cli/run
-│   ├── serve.rs       # weasel serve: HTTP server, one request at a time per instance
+│   ├── serve.rs       # weasel serve: HTTP server of one world or all, one request at a time per instance
 │   ├── test.rs        # weasel test: runs the tests, one instance per test
 │   ├── host.rs        # wasmtime engine and host: WASI 0.2 and 0.3, wasi:http 0.3
 │   ├── compose.rs     # plugs the components that provide the imports of a world
