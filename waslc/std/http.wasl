@@ -1,0 +1,184 @@
+// The standard library `wasl:std` (docs/spec_v0.5, chapter 17): helpers for the
+// `handle` of `wasi:http/handler`, over the types of `wasi:http` 0.3.
+
+use wasi:http/types;
+
+/// Helpers for an HTTP service (§ 17.4): routes, the request body, the response. A
+/// world that uses them imports `wasi:http/types`.
+interface http {
+  /// The method of a request, the variant of `wasi:http`: `http::method::get`.
+  type method = types::method;
+
+  /// What a route answers: a status, the `content-type` header, and a text body.
+  record answer {
+    status: u16,
+    content_type: string,
+    body: string,
+  }
+
+  /// The writable ends of the body of a response, which `write` fills.
+  resource body {
+    contents: stream_writer<u8>,
+    trailers: future_writer<result<option<types::trailers>, types::error_code>>,
+  }
+
+  /// Whether the method of the request is `m` and its path matches `pattern`, where `*`
+  /// stands for any one segment: `"/products/*"` matches `/products/2`.
+  func on(request: borrow<types::request>, m: method, pattern: string) -> bool {
+    if (request.get_method() != m)
+      return false;
+    return internal::matches(path(request), pattern);
+  }
+
+  /// The segment of the path at `index`, from 0, decoded: `"2"` for `/products/2` and
+  /// 1. An index past the last segment traps.
+  func segment(request: borrow<types::request>, index: u32) -> string {
+    return internal::decode(internal::nth_segment(path(request), index), false);
+  }
+
+  /// The path of the request, without its query: `"/products/2"`.
+  func path(request: borrow<types::request>) -> string {
+    match (request.get_path_with_query()) {
+      case some(p) {
+        local b = string.bytes(p);
+        local i: u32 = 0;
+        while (i < list.len(b)) {
+          if (b[i] == 63)
+            return internal::cut(b, 0, i);
+          i = i + 1;
+        }
+        return p;
+      }
+      case none {
+        return "/";
+      }
+    }
+  }
+
+  /// The value of the first header `name`, compared without case, if it is UTF-8.
+  func header(request: borrow<types::request>, name: string) -> option<string> {
+    local headers = request.get_headers();
+    local values = headers.get(text::lower(name));
+    if (list.len(values) == 0)
+      return option.none;
+    return string.from_bytes(values[0]);
+  }
+
+  /// The value of the first parameter `name` of the query, decoded.
+  func query_param(request: borrow<types::request>, name: string) -> option<string> {
+    local full = "";
+    match (request.get_path_with_query()) {
+      case some(p) {
+        full = p;
+      }
+      case none {
+        return option.none;
+      }
+    }
+    local start: u32 = 0;
+    match (text::find(full, "?")) {
+      case some(i) {
+        start = i + 1;
+      }
+      case none {
+        return option.none;
+      }
+    }
+    match (text::slice(full, start, string.len(full))) {
+      case some(query) {
+        for (pair in text::split(query, "&")) {
+          match (text::find(pair, "=")) {
+            case some(eq) {
+              local key = text::slice(pair, 0, eq);
+              if (key == option.some(name)) {
+                match (text::slice(pair, eq + 1, string.len(pair))) {
+                  case some(v) {
+                    return option.some(internal::decode(v, true));
+                  }
+                  case none {
+                    return option.none;
+                  }
+                }
+              }
+            }
+            case none {
+              if (pair == name)
+                return option.some("");
+            }
+          }
+        }
+        return option.none;
+      }
+      case none {
+        return option.none;
+      }
+    }
+  }
+
+  /// Reads the whole body, up to 10 MiB, as UTF-8 text. Takes the request.
+  async func text(request: types::request) -> result<string, string> {
+    local (done: future<result<_, types::error_code>>,
+      done_tx: future_writer<result<_, types::error_code>>) = future.new();
+    local (contents: stream<u8>, _) = types::request::consume_body(request, done);
+    local buf: list<mut u8> = list.filled(1024, 0);
+    local n: u32 = 0;
+    while (true) {
+      match (stream.read(contents, 65536)) {
+        case some(chunk) {
+          if (n + list.len(chunk) > 10485760) {
+            future.write(done_tx, result.ok);
+            return result.err("the body is larger than 10 MiB");
+          }
+          buf = internal::append(buf, n, chunk);
+          n = n + list.len(chunk);
+        }
+        case none {
+          break;
+        }
+      }
+    }
+    future.write(done_tx, result.ok);
+    match (string.from_bytes(internal::prefix(buf, n))) {
+      case some(s) {
+        return result.ok(s);
+      }
+      case none {
+        return result.err("the body is not UTF-8");
+      }
+    }
+  }
+
+  /// An answer with the status, the `content-type` header and the body.
+  func reply(status: u16, content_type: string, body: string) -> answer {
+    return answer { status: status, content_type: content_type, body: body };
+  }
+
+  /// `reply(404, "text/plain", "not found\n")`.
+  func not_found() -> answer {
+    return reply(404, "text/plain", "not found\n");
+  }
+
+  /// The response of `wasi:http` for `a`, and the body that `write` fills after
+  /// `task.return`. A status outside 100 to 599 traps.
+  func response(a: answer) -> tuple<types::response, body> {
+    if (a.status < 100 || a.status > 599)
+      internal::trap();
+    local headers = types::fields();
+    headers.append("content-type", string.bytes(a.content_type));
+    local (contents: stream<u8>, contents_tx: stream_writer<u8>) = stream.new();
+    local (trailers: future<result<option<types::trailers>, types::error_code>>,
+      trailers_tx: future_writer<result<option<types::trailers>, types::error_code>>) =
+      future.new();
+    local (response: types::response, _) =
+      types::response::new(headers, option.some(contents), trailers);
+    response.set_status_code(a.status);
+    return tuple(response, body { contents: contents_tx, trailers: trailers_tx });
+  }
+
+  /// Writes `s` on the body, closes it, and completes the trailers. Takes `b`.
+  async func write(b: body, s: string) {
+    stream.write(b.contents, string.bytes(s));
+    stream.close(b.contents);
+    future.write(b.trailers, result.ok(option.none));
+  }
+}

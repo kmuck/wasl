@@ -77,7 +77,7 @@ pub fn init(package: &str, template: Template) -> Result<()> {
         Template::Cli => eprintln!("    weasel run {world}"),
         Template::Http => {
             eprintln!("    weasel serve {world} &");
-            eprintln!("    curl http://127.0.0.1:8080/hello");
+            eprintln!("    curl http://127.0.0.1:8080/hello/karim");
         }
     }
     Ok(())
@@ -103,33 +103,28 @@ interface math {{
     )
 }
 
-/// Source of the project `cli`: the command of § 15.7.
+/// Source of the project `cli`: the command of § 17.1.
 fn cli(world: &str) -> String {
     format!(
-        r#"// A command of WASI 0.3: the world implements `wasi:cli/run`, and writes on the
-// standard output through a stream. Run it with `weasel run {world}`.
+        r#"// A command of WASI 0.3: the world exports `wasi:cli/run`, and prints with the
+// standard library. Run it with `weasel run {world}` or `weasel run {world} Karim`.
 
 use wasi:cli/types;
-use wasi:cli/stdout;
+use wasl:std/cli;
 
 world {world} {{
+  import wasi:cli/environment;
   import wasi:cli/types;
   import wasi:cli/stdout;
 
   export wasi:cli/run {{
     async func run() -> result {{
-      local (rx: stream<u8>, tx: stream_writer<u8>) = stream.new();
-      local done: future<result<_, types::error_code>> = stdout::write_via_stream(rx);
-      stream.write(tx, string.bytes(greeting::text("world")));
-      stream.close(tx);
-      match (future.read(done)) {{
-        case ok {{
-          return result.ok;
-        }}
-        case err {{
-          return result.err;
-        }}
-      }}
+      local args = cli::args();
+      if (list.len(args) > 1)
+        cli::print(greeting::text(args[1]));
+      else
+        cli::print(greeting::text("world"));
+      return result.ok;
     }}
   }}
 }}
@@ -143,40 +138,37 @@ interface greeting {{
     )
 }
 
-/// Source of the project `http`: the service of § 15.8.
+/// Source of the project `http`: the service of § 17.1.
 fn http(world: &str) -> String {
     format!(
-        r#"// An HTTP service of WASI 0.3: the world implements `wasi:http/handler`, and answers
-// `Hello, <path>!`. Serve it with `weasel serve {world}`.
+        r#"// An HTTP service of WASI 0.3: the world exports `wasi:http/handler`, and routes
+// with the standard library. Serve it with `weasel serve {world}`, then
+// `curl http://127.0.0.1:8080/hello/karim`.
 
 use wasi:http/types;
+use wasl:std/http;
 
 world {world} {{
   import wasi:http/types;
 
   export wasi:http/handler {{
     async func handle(request: types::request) -> result<types::response, types::error_code> {{
-      local path: string = "/";
-      match (request.get_path_with_query()) {{
-        case some(p) {{
-          path = p;
-        }}
-        case none {{
-        }}
-      }}
-
-      local (body: stream<u8>, body_tx: stream_writer<u8>) = stream.new();
-      local (trailers: future<result<option<types::trailers>, types::error_code>>,
-             trailers_tx: future_writer<result<option<types::trailers>, types::error_code>>) = future.new();
-      local (response: types::response, _) =
-        types::response::new(types::fields(), option.some(body), trailers);
+      local answer = routes::route(request);
+      local (response, body) = http::response(answer);
       // The host sends the response, then the handler writes its body.
       task.return(result.ok(response));
-
-      stream.write(body_tx, string.bytes("Hello, " + path + "!\n"));
-      stream.close(body_tx);
-      future.write(trailers_tx, result.ok(option.none));
+      http::write(body, answer.body);
     }}
+  }}
+}}
+
+interface routes {{
+  async func route(request: types::request) -> http::answer {{
+    if (http::on(request, http::method::get, "/"))
+      return http::reply(200, "text/plain", "Hello!\n");
+    if (http::on(request, http::method::get, "/hello/*"))
+      return http::reply(200, "text/plain", "Hello, " + http::segment(request, 1) + "!\n");
+    return http::not_found();
   }}
 }}
 "#

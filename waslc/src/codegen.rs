@@ -932,6 +932,10 @@ impl<'a> ModuleCx<'a> {
             _ if types.is_scalar(ty) || self.is_handle(ty).is_some() || self.is_end(ty) => {
                 ValType::I32
             }
+            // A resource that holds handles is `null` once moved (§ 12.10).
+            _ if types.resource(ty).is_some_and(|(_, r)| r.holds_handles) => {
+                ref_type(self.heap(ty), true)
+            }
             TypeKind::Option(inner) => {
                 let index = self.option_heap(*inner);
                 ref_type(index, true)
@@ -959,6 +963,25 @@ impl<'a> ModuleCx<'a> {
             .then_some(d)
     }
 
+    /// The resource of `ty`, not a `borrow`, when it holds handles (§ 7.12): a struct
+    /// owned like a handle.
+    pub(crate) fn is_holder(&self, ty: Type) -> Option<DeclId> {
+        if !matches!(self.types.kind(ty), TypeKind::Decl(_)) {
+            return None;
+        }
+        let (d, def) = self.types.resource(ty)?;
+        def.holds_handles.then_some(d)
+    }
+
+    /// The empty value of an owned handle of type `ty` (§ 9.9): `0`, or `null` for a
+    /// resource that holds handles.
+    fn empty_handle(&mut self, ty: Type) -> Instruction<'static> {
+        match self.is_holder(ty) {
+            Some(_) => Instruction::RefNull(HeapType::Concrete(self.heap(ty))),
+            None => Instruction::I32Const(0),
+        }
+    }
+
     /// Whether `ty` is an end of a stream or a future (§ 7.13): an `i32` handle.
     fn is_end(&self, ty: Type) -> bool {
         self.types.end(ty).is_some()
@@ -970,13 +993,16 @@ impl<'a> ModuleCx<'a> {
         match self.types.kind(ty) {
             TypeKind::Borrow(_) => false,
             TypeKind::End(..) => true,
-            _ => self.is_handle(ty).is_some(),
+            _ => self.is_handle(ty).is_some() || self.is_holder(ty).is_some(),
         }
     }
 
     /// The function that releases a non-zero owned handle of type `ty` (§ 9.9): the
     /// `resource.drop` of its resource, or the helper that releases an end.
     fn release_func(&mut self, ty: Type) -> u32 {
+        if self.is_holder(ty).is_some() {
+            return self.helper(Helper::Boundary(Boundary::ReleaseHolder(ty)));
+        }
         match self.types.kind(ty) {
             TypeKind::End(..) => self.helper(Helper::Boundary(Boundary::ReleaseEnd(ty))),
             _ => self.drops[&self.is_handle(ty).expect("a handle")],
@@ -1076,9 +1102,10 @@ impl<'a> ModuleCx<'a> {
                 DeclKind::Record(fields)
                 | DeclKind::Resource(crate::types::ResourceDef { fields, .. }) => {
                     let i = self.reserve(ty);
+                    // A handle field is emptied when its handle is moved out (§ 12.10).
                     let fields = fields
                         .iter()
-                        .map(|f| field(self.val(f.ty), f.mutable))
+                        .map(|f| field(self.val(f.ty), f.mutable || self.owned_handle(f.ty)))
                         .collect();
                     self.rec[i as usize] = struct_type(fields, true, None);
                     return i;
@@ -1382,7 +1409,18 @@ impl<'g, 'a> FuncGen<'g, 'a> {
 
     /// Releases the handle in local `l`, if any, and empties it.
     fn release_local(&mut self, l: u32) {
-        let drop = self.cx.release_func(self.local_types[l as usize]);
+        let ty = self.local_types[l as usize];
+        let drop = self.cx.release_func(ty);
+        if self.cx.is_holder(ty).is_some() {
+            let empty = self.cx.empty_handle(ty);
+            self.instrs.extend([
+                Instruction::LocalGet(l),
+                Instruction::Call(drop),
+                empty,
+                Instruction::LocalSet(l),
+            ]);
+            return;
+        }
         self.instrs.extend([
             Instruction::LocalGet(l),
             Instruction::If(BlockType::Empty),
@@ -1472,7 +1510,8 @@ impl<'g, 'a> FuncGen<'g, 'a> {
             Stmt::Assign { place, value } => match place {
                 Place::Local(l) if self.cx.owned_handle(self.local_types[*l as usize]) => {
                     // The old handle is released once the new value is computed.
-                    let tmp = self.scratch(ValType::I32);
+                    let val = self.cx.val(self.local_types[*l as usize]);
+                    let tmp = self.scratch(val);
                     self.expr(value);
                     self.emit(Instruction::LocalSet(tmp));
                     self.release_local(*l);
@@ -1486,6 +1525,33 @@ impl<'g, 'a> FuncGen<'g, 'a> {
                 Place::Global(g) => {
                     self.expr(value);
                     self.emit(Instruction::GlobalSet(self.global(*g)));
+                }
+                Place::Field { record, field } if self.cx.owned_handle(value.value_ty()) => {
+                    // The old handle of the field is released once the new value is
+                    // computed (§ 7.12).
+                    let rty = record.value_ty();
+                    let index = self.cx.heap(rty);
+                    let rval = self.cx.val(rty);
+                    let r = self.scratch(rval);
+                    let vty = value.value_ty();
+                    let vval = self.cx.val(vty);
+                    let v = self.scratch(vval);
+                    self.expr(record);
+                    self.emit(Instruction::LocalSet(r));
+                    self.expr(value);
+                    self.emit(Instruction::LocalSet(v));
+                    self.emit(Instruction::LocalGet(r));
+                    self.emit(Instruction::StructGet {
+                        struct_type_index: index,
+                        field_index: *field,
+                    });
+                    self.release_value(vty);
+                    self.emit(Instruction::LocalGet(r));
+                    self.emit(Instruction::LocalGet(v));
+                    self.emit(Instruction::StructSet {
+                        struct_type_index: index,
+                        field_index: *field,
+                    });
                 }
                 Place::Field { record, field } => {
                     let index = self.cx.heap(record.value_ty());
@@ -1813,9 +1879,11 @@ impl<'g, 'a> FuncGen<'g, 'a> {
             ExprKind::Local(l) => self.emit(Instruction::LocalGet(*l)),
             ExprKind::Move(l) => {
                 self.emit(Instruction::LocalGet(*l));
-                if self.cx.owned_handle(self.local_types[*l as usize]) {
+                let ty = self.local_types[*l as usize];
+                if self.cx.owned_handle(ty) {
                     // The handle leaves the local (§ 9.9).
-                    self.emit(Instruction::I32Const(0));
+                    let empty = self.cx.empty_handle(ty);
+                    self.emit(empty);
                     self.emit(Instruction::LocalSet(*l));
                 }
             }
@@ -1824,9 +1892,21 @@ impl<'g, 'a> FuncGen<'g, 'a> {
                 // A handle created only to be lent is released after the call (§ 9.9).
                 let params = &self.cx.program.funcs[*func].params;
                 let mut lent = Vec::new();
+                let mut holders = Vec::new();
                 for (arg, (_, param)) in args.iter().zip(params) {
                     self.expr(arg);
-                    let temporary = !matches!(arg.kind, ExprKind::Local(_));
+                    // A field of a resource that holds handles keeps its handle (§ 7.12).
+                    let temporary =
+                        !matches!(arg.kind, ExprKind::Local(_) | ExprKind::Field { .. });
+                    if temporary
+                        && matches!(self.types().kind(*param), TypeKind::Borrow(_))
+                        && self.cx.is_holder(arg.value_ty()).is_some()
+                    {
+                        let val = self.cx.val(arg.value_ty());
+                        let tmp = self.scratch(val);
+                        self.emit(Instruction::LocalTee(tmp));
+                        holders.push((tmp, arg.value_ty()));
+                    }
                     if temporary
                         && matches!(self.types().kind(*param), TypeKind::Borrow(_))
                         && self.cx.is_handle(arg.value_ty()).is_some()
@@ -1840,6 +1920,11 @@ impl<'g, 'a> FuncGen<'g, 'a> {
                 self.emit(Instruction::Call(index));
                 for (tmp, d) in lent {
                     let drop = self.cx.drops[&d];
+                    self.emit(Instruction::LocalGet(tmp));
+                    self.emit(Instruction::Call(drop));
+                }
+                for (tmp, ty) in holders {
+                    let drop = self.cx.release_func(ty);
                     self.emit(Instruction::LocalGet(tmp));
                     self.emit(Instruction::Call(drop));
                 }
@@ -1915,6 +2000,26 @@ impl<'g, 'a> FuncGen<'g, 'a> {
                 };
                 let index = self.cx.option_heap(*inner);
                 self.emit(Instruction::RefNull(HeapType::Concrete(index)));
+            }
+            ExprKind::MoveField { expr, field } => {
+                // The handle leaves the field, which holds the empty handle (§ 7.12).
+                let rty = expr.value_ty();
+                let index = self.cx.heap(rty);
+                let rval = self.cx.val(rty);
+                let r = self.scratch(rval);
+                self.expr(expr);
+                self.emit(Instruction::LocalTee(r));
+                self.emit(Instruction::StructGet {
+                    struct_type_index: index,
+                    field_index: *field,
+                });
+                let empty = self.cx.empty_handle(e.value_ty());
+                self.emit(Instruction::LocalGet(r));
+                self.emit(empty);
+                self.emit(Instruction::StructSet {
+                    struct_type_index: index,
+                    field_index: *field,
+                });
             }
             ExprKind::Field { expr, field } => {
                 let index = self.cx.heap(expr.value_ty());
@@ -2079,7 +2184,27 @@ impl<'g, 'a> FuncGen<'g, 'a> {
             // `stream.write` and `stream.read` borrow their end: the helper returns it
             // after the value, `-1` once the other end has left (§ 12.12).
             Builtin::StreamWrite | Builtin::StreamRead => {
-                for arg in args {
+                // An end in a field of a resource goes back to its field (§ 7.12).
+                let place = match &args[0].kind {
+                    ExprKind::Field { expr, field } => {
+                        let rty = expr.value_ty();
+                        let rval = self.cx.val(rty);
+                        let r = self.scratch(rval);
+                        let index = self.cx.heap(rty);
+                        self.expr(expr);
+                        self.emit(Instruction::LocalTee(r));
+                        self.emit(Instruction::StructGet {
+                            struct_type_index: index,
+                            field_index: *field,
+                        });
+                        Some((r, index, *field))
+                    }
+                    _ => {
+                        self.expr(&args[0]);
+                        None
+                    }
+                };
+                for arg in &args[1..] {
                     self.expr(arg);
                 }
                 let helper = match func {
@@ -2088,6 +2213,17 @@ impl<'g, 'a> FuncGen<'g, 'a> {
                 };
                 let index = self.cx.helper(Helper::Boundary(helper));
                 self.emit(Instruction::Call(index));
+                if let Some((r, index, field)) = place {
+                    let t = self.scratch(ValType::I32);
+                    self.emit(Instruction::LocalSet(t));
+                    self.emit(Instruction::LocalGet(r));
+                    self.emit(Instruction::LocalGet(t));
+                    self.emit(Instruction::StructSet {
+                        struct_type_index: index,
+                        field_index: field,
+                    });
+                    return;
+                }
                 match args[0].kind {
                     ExprKind::Local(l) => self.emit(Instruction::LocalSet(l)),
                     // An end created only for this call is released after it.

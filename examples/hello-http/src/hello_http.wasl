@@ -20,7 +20,7 @@ world hello_http {
 
       local (body: stream<u8>, body_tx: stream_writer<u8>) = stream.new();
       local (trailers: future<result<option<types::trailers>, types::error_code>>,
-             trailers_tx: future_writer<result<option<types::trailers>, types::error_code>>) = future.new();
+        trailers_tx: future_writer<result<option<types::trailers>, types::error_code>>) = future.new();
       local (response: types::response, _) =
         types::response::new(types::fields(), option.some(body), trailers);
       task.return(result.ok(response));

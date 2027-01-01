@@ -78,7 +78,7 @@ weasel run args a --help    # the program receives ["args", "a", "--help"]
 
 ### `weasel serve`
 
-Compiles a world in memory and serves it over HTTP: each request goes to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3, in a new instance. A trap, or an error returned by `handle`, before the response gives the status 500 and is printed on standard error. `SIGINT` (Ctrl-C) or `SIGTERM` stops the service.
+Compiles a world in memory and serves it over HTTP: each request goes to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3, in an instance that serves one request at a time: one whose request has ended, whose globals are kept, or a new one (`--fresh`: always a new one). A trap, or an error returned by `handle`, before the response gives the status 500 and is printed on standard error. `SIGINT` (Ctrl-C) or `SIGTERM` stops the service.
 
 ```sh
 weasel serve hello_http &                   # Serving `hello_http` on http://127.0.0.1:8080
@@ -160,7 +160,7 @@ weasel/
 │   ├── init.rs        # weasel init
 │   ├── call.rs        # weasel call: function lookup, arguments, results
 │   ├── run.rs         # weasel run: commands of wasi:cli/run
-│   ├── serve.rs       # weasel serve: HTTP server, one instance per request
+│   ├── serve.rs       # weasel serve: HTTP server, one request at a time per instance
 │   ├── test.rs        # weasel test: runs the tests, one instance per test
 │   ├── host.rs        # wasmtime engine and host: WASI 0.2 and 0.3, wasi:http 0.3
 │   ├── compose.rs     # plugs the components that provide the imports of a world

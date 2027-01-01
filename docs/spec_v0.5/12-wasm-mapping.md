@@ -9,7 +9,7 @@ The core module of a world that uses heap types requires the WebAssembly **GC** 
 For a world `w`, the module contains:
 
 - **types**: the type definitions of § 12.5 used by the included functions and globals, then one function type per distinct signature;
-- **functions**: every function of the interfaces exported by `w`, of its export blocks, and of the export blocks and the `include` block of the world it includes (§ 2.4.3), plus every function they call, directly or transitively, whatever its interface. Other functions of the package are not included. To these are added the helpers they use (§ 12.8) and the boundary adapters of the exported functions (§ 13.8);
+- **functions**: every function of the interfaces exported by `w`, of its export blocks, plus every function they call, directly or transitively, whatever its interface. Other functions of the package are not included. To these are added the helpers they use (§ 12.8) and the boundary adapters of the exported functions (§ 13.8);
 - **globals**: every global read or assigned by those functions, one immutable global per distinct string literal and per shared case without payload (§ 12.6), then the globals of § 13.7 when the module has a memory;
 - **imports**: the functions of the interfaces imported by `w` that the included functions call, and the `resource.drop` of each imported resource they use, with the names of § 13.10, then the built-in functions of the Component Model that async functions, streams and futures use (§ 12.12, § 13.13); they come first in the function index space;
 - **exports**: one export per function of each interface exported by `w`, with the name of § 13.3, and the functions of the resources of these interfaces (§ 13.11);
@@ -249,6 +249,15 @@ The table of handles that other components hold on these objects is part of the 
 | release of a discarded value (§ 9.6) | a generated helper per type that walks the value and calls `$[resource-drop]r` on every handle |
 
 The adapter of an exported function (§ 13.8) keeps the handles lent to it, `borrow<r>`, in fresh locals and releases them after the call, as the Component Model requires before the function returns.
+
+**Resources that hold handles** (§ 7.12) are structs whose handle fields are `(mut i32)`, whether the field is `mut` or not, and whose locals are nullable references, `(ref null $r)`:
+
+| WaSL | Wasm |
+|---|---|
+| move of `x` | `local.get $x` `ref.null $r` `local.set $x` |
+| release of `x` | `local.get $x` `call $r.release`, then `ref.null $r` `local.set $x`; `$r.release` returns at once on `null`, and releases each handle field that is not `0`, in field order, as for a local |
+| move of the field `e.f` | `e` into a fresh local, its `struct.get $r f`, then `i32.const 0` `struct.set $r f` |
+| `e.f = v;` on a handle field | the old handle released after `v` is computed, then `struct.set $r f` |
 
 `option<r>`, where `r` is a handle type, boxes the `i32` (§ 12.7); variants and results hold it as an `i32` payload. Releases are emitted at each exit of a block, before its `br` or `return`, in the reverse order of the declarations (§ 10.11).
 

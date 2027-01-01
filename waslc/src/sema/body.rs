@@ -234,7 +234,7 @@ impl<'a> FnCx<'a> {
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
-                _ => "use the value at once with `match`, `?`, `return` or `_ =`".to_string(),
+                _ => "use the value at once with `match`, `?`, `return` or a call statement".to_string(),
             };
             return err(
                 Code::HandlePosition,
@@ -2479,10 +2479,20 @@ impl<'a> FnCx<'a> {
             };
             self.private(decl, name.span)?;
             let field_ty = def.fields[i].ty;
+            // A handle leaves its field, unless the context only borrows it (§ 7.12).
+            let moved = def.holds_handles
+                && matches!(
+                    self.types.kind(field_ty),
+                    TypeKind::Decl(_) | TypeKind::End(..)
+                )
+                && super::is_handle_type(self.types, field_ty);
+            let expr = Box::new(base);
+            let field = i as u32;
             return Ok(typed(
-                hir::ExprKind::Field {
-                    expr: Box::new(base),
-                    field: i as u32,
+                if moved {
+                    hir::ExprKind::MoveField { expr, field }
+                } else {
+                    hir::ExprKind::Field { expr, field }
                 },
                 field_ty,
             ));
@@ -2869,6 +2879,10 @@ fn borrowed(e: hir::Expr) -> hir::Expr {
     match e.kind {
         hir::ExprKind::Move(id) => hir::Expr {
             kind: hir::ExprKind::Local(id),
+            ty: e.ty,
+        },
+        hir::ExprKind::MoveField { expr, field } => hir::Expr {
+            kind: hir::ExprKind::Field { expr, field },
             ty: e.ty,
         },
         _ => e,

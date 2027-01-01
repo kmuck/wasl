@@ -1,17 +1,18 @@
 //! `weasel serve`: serves a world as an HTTP service, through its export of
-//! `wasi:http/handler` of WASI 0.3 (specification § 14.2). Each request gets a new
-//! instance, which runs until the task of `handle` has ended.
+//! `wasi:http/handler` of WASI 0.3 (specification § 14.2). Each request gets an
+//! instance of its own, which runs until the task of `handle` has ended: one that an
+//! earlier request left, one request after the other, or with `--fresh` a new one.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use futures::channel::oneshot;
 use http_body_util::{BodyExt, Empty};
 use hyper::server::conn::http1;
 use hyper::{Response, StatusCode};
 use wasmtime::{AsContextMut, Engine, Store};
-use wasmtime_wasi_http::handler::{Prepared, ProxyPre};
+use wasmtime_wasi_http::handler::{Prepared, Proxy, ProxyPre};
 use wasmtime_wasi_http::io::TokioIo;
 use wasmtime_wasi_http::p3::bindings::ServicePre;
 use wasmtime_wasi_http::p3::bindings::http::types::ErrorCode;
@@ -22,21 +23,26 @@ use crate::host::{self, Host};
 use crate::project::Project;
 use crate::run::foreign_export;
 
-/// What every request needs: the engine and the component, ready to be instantiated.
+/// What every request needs: the engine and the component, ready to be instantiated,
+/// and unless `--fresh` is given, the instances that have served a request and wait for another.
 struct Server {
     engine: Engine,
     pre: ProxyPre<Host>,
+    reuse: bool,
+    idle: Mutex<Vec<(Store<Host>, Proxy)>>,
 }
 
-/// Serves the world `world` on `addr` until `weasel` is interrupted.
-pub fn serve(project: &Project, world: &str, addr: SocketAddr) -> Result<()> {
+/// Serves the world `world` on `addr` until `weasel` is interrupted. With `reuse`, an
+/// instance whose request has ended serves the next one, with its globals as that
+/// request left them; an instance that trapped is dropped.
+pub fn serve(project: &Project, world: &str, addr: SocketAddr, reuse: bool) -> Result<()> {
     let analysis = project.analyze()?;
     let def = analysis
         .world(world)
         .map_err(|d| Error::diagnostic(&d, &project.sources))?;
     foreign_export(def, "wasi:http/handler")?;
 
-    let engine = host::engine()?;
+    let engine = host::serving_engine()?;
     let component = host::component(&engine, project, &analysis, world)?;
     let linker = host::linker(&engine)?;
     let pre = linker
@@ -46,6 +52,8 @@ pub fn serve(project: &Project, world: &str, addr: SocketAddr) -> Result<()> {
     let server = Arc::new(Server {
         engine,
         pre: ProxyPre::P3(pre),
+        reuse,
+        idle: Mutex::new(Vec::new()),
     });
 
     host::block_on(async move {
@@ -165,8 +173,19 @@ impl Server {
         request: hyper::Request<WasiBody>,
         tx: oneshot::Sender<wasmtime::Result<Response<WasiBody>>>,
     ) -> wasmtime::Result<()> {
-        let mut store = Store::new(&self.engine, Host::quiet());
-        let proxy = self.pre.instantiate_async(&mut store).await?;
+        let idle = if self.reuse {
+            self.idle.lock().unwrap().pop()
+        } else {
+            None
+        };
+        let (mut store, proxy) = match idle {
+            Some(instance) => instance,
+            None => {
+                let mut store = Store::new(&self.engine, Host::quiet());
+                let proxy = self.pre.instantiate_async(&mut store).await?;
+                (store, proxy)
+            }
+        };
         let prepared = Prepared::new(
             store.as_context_mut(),
             &proxy,
@@ -178,11 +197,22 @@ impl Server {
             .run_concurrent(async |accessor| {
                 prepared.run(accessor, std::future::pending()).await?;
                 std::future::poll_fn(|cx| accessor.poll_no_interesting_tasks(cx)).await;
-                wasmtime::Result::Ok(())
+                wasmtime::Result::<()>::Ok(())
             })
-            .await?
+            .await??;
+        if self.reuse {
+            let mut idle = self.idle.lock().unwrap();
+            // The instances kept take slots of the pooling allocator (§ 14.6).
+            if idle.len() < MAX_IDLE {
+                idle.push((store, proxy));
+            }
+        }
+        Ok(())
     }
 }
+
+/// The most instances kept waiting for a request.
+const MAX_IDLE: usize = (host::MAX_INSTANCES / 4) as usize;
 
 /// Prints the error of a request on standard error.
 fn report(label: &str, error: &wasmtime::Error) {

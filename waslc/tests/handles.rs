@@ -493,8 +493,8 @@ fn handle_positions() {
     );
     fails(
         &wrap("resource s { c: carts::cart, constructor() { return s { c: carts::cart() }; } }"),
-        Code::HandlePosition,
-        "the field of a resource cannot hold one",
+        Code::HolderInWit,
+        "a resource that holds handles cannot be in the WIT",
     );
     // A resource of the package is a handle type when a world imports its interface.
     fails(
@@ -573,4 +573,151 @@ interface t {
             .validate_all(bytes)
             .unwrap();
     }
+}
+
+const HOLDERS: &str = r#"
+use demo:shop/carts;
+
+world w {
+  import demo:shop/carts;
+  export t;
+}
+
+interface bags {
+  resource bag {
+    first: carts::cart,
+    second: mut carts::cart,
+
+    func total() -> u64 {
+      return self.first.total() + self.second.total();
+    }
+
+    func replace(c: carts::cart) {
+      self.second = c;
+    }
+
+    func take() -> carts::cart {
+      return self.first;
+    }
+  }
+
+  resource shelf {
+    bag: bag,
+    label: string,
+  }
+
+  func bag_of(n: u32) -> bag {
+    local c: carts::cart = carts::cart();
+    c.add("pen", n);
+    return bag { first: c, second: carts::cart() };
+  }
+
+  func shelf_of(n: u32) -> shelf {
+    return shelf { bag: bag_of(n), label: "top" };
+  }
+
+  func shelf_total(s: borrow<shelf>) -> u64 {
+    return s.bag.total();
+  }
+
+  func unpack(s: shelf) -> bag {
+    return s.bag;
+  }
+
+  func total_of(b: bag) -> u64 {
+    return b.total();
+  }
+}
+
+interface t {
+  func kept(n: u32) -> u64 {
+    local b = bags::bag_of(n);
+    return b.total();
+  }
+
+  func moved(n: u32) -> u64 {
+    local b = bags::bag_of(n);
+    local c = b;
+    return bags::total_of(c);
+  }
+
+  func replaced(n: u32) -> u64 {
+    local b = bags::bag_of(n);
+    local c: carts::cart = carts::cart();
+    c.add("notebook", 1);
+    b.replace(c);
+    b = bags::bag_of(1);
+    return b.total();
+  }
+
+  func taken(n: u32) -> u64 {
+    local b = bags::bag_of(n);
+    local c = b.take();
+    return c.total();
+  }
+
+  func nested(n: u32) -> u64 {
+    local s = bags::shelf_of(n);
+    local total = bags::shelf_total(s);
+    local b = bags::unpack(s);
+    return total + b.total();
+  }
+
+  func temporary(n: u32) -> u64 {
+    bags::bag_of(n);
+    return bags::bag_of(n).total() + bags::shelf_total(bags::shelf_of(n));
+  }
+
+  func looped(n: u32) -> u32 {
+    local i: u32;
+    local keep = bags::bag_of(0);
+    while (i < n) {
+      local b = bags::bag_of(i);
+      keep = b;
+      i = i + 1;
+    }
+    return i;
+  }
+}
+"#;
+
+#[test]
+fn resources_that_hold_handles() {
+    let mut r = Runner::new(HOLDERS);
+    assert_eq!(r.released("kept", &[Val::U32(2)]), Some(Val::U64(300)));
+    assert_eq!(r.released("moved", &[Val::U32(1)]), Some(Val::U64(150)));
+    assert_eq!(r.released("replaced", &[Val::U32(1)]), Some(Val::U64(150)));
+    assert_eq!(r.released("taken", &[Val::U32(3)]), Some(Val::U64(450)));
+    assert_eq!(r.released("nested", &[Val::U32(1)]), Some(Val::U64(300)));
+    assert_eq!(r.released("temporary", &[Val::U32(1)]), Some(Val::U64(300)));
+    assert_eq!(r.released("looped", &[Val::U32(4)]), Some(Val::U32(4)));
+}
+
+#[test]
+fn resources_that_hold_handles_positions() {
+    let bag = |rest: &str| {
+        format!(
+            "use demo:shop/carts;\nworld w {{ import demo:shop/carts; export t; }}\ninterface bags {{ resource bag {{ c: carts::cart, }} }}\n{rest}"
+        )
+    };
+    fails(
+        &bag("interface t { record r { b: bags::bag } func f() { } }"),
+        Code::HandlePosition,
+        "a resource that holds handles",
+    );
+    fails(
+        &bag("interface t { func f(x: option<bags::bag>) { } }"),
+        Code::HandlePosition,
+        "bags::bag",
+    );
+    fails(
+        "use demo:shop/carts;\nworld w { import demo:shop/carts; export t; }\ninterface t { resource bag { c: option<carts::cart>, } func f() { } }",
+        Code::HandlePosition,
+        "carts::cart",
+    );
+    fails(
+        "use demo:shop/carts;\nworld w { import demo:shop/carts; export bags; }\ninterface bags { resource bag { c: carts::cart, } func f() { } }",
+        Code::HolderInWit,
+        "holds handles",
+    );
 }

@@ -1,6 +1,6 @@
 # 17. Standard library
 
-*Available in part:* the library itself and `text` (§ 17.2). The other interfaces and the worlds are *specified, not available yet*.
+`text`, `json`, `http` and `cli` (§ 17.2 to § 17.5) are available. `fs` (§ 17.6) is *specified, not available yet*: it is planned for 0.6.
 
 The standard library is the package `wasl:std`, written in WaSL, shipped inside `weasel` and versioned with the compiler: `weasel` 0.5 ships `wasl:std@0.5.0`. Every project depends on it without declaring it (§ 3.5), and a file names one of its interfaces with `use` (§ 6.6):
 
@@ -13,18 +13,11 @@ use wasl:std/json;
 |---|---|---|
 | `text` | operations on strings (§ 17.2) | nothing |
 | `json` | the JSON value, parsing and printing (§ 17.3) | nothing |
-| `http` | an HTTP service: its request, its response, `handle` and a few helpers (§ 17.4) | `wasi:http` 0.3 |
-| `cli` | a command: `run`, its arguments, its standard streams (§ 17.5) | `wasi:cli` 0.3 |
+| `http` | helpers for the `handle` of `wasi:http/handler`: routes, the request body, the response (§ 17.4) | `wasi:http` 0.3 |
+| `cli` | helpers for the `run` of `wasi:cli/run`: arguments, environment, standard streams (§ 17.5) | `wasi:cli` 0.3 |
 | `fs` | files as text or bytes (§ 17.6) | `wasi:filesystem` 0.3 |
 
-It also declares two worlds, which a program includes (§ 17.1):
-
-| World | Exports | Calls |
-|---|---|---|
-| `service` | `wasi:http/handler` | `http::handle`, written by the program |
-| `command` | `wasi:cli/run` | `cli::run`, written by the program |
-
-The library sits above WASI as the standard library of other languages sits above the system calls. It is a library like the others, which gets no special treatment from the compiler: its interfaces and its worlds follow the rules of the language (§ 2.4.3), its functions are compiled into the components that call them (§ 3.5), and what it does with WASI, a program can do too, by importing WASI itself.
+The library sits above WASI as the standard library of other languages sits above the system calls, but it does not hide it: its functions take and return the types of WASI, such as `types::request` and `types::response` of `wasi:http`, and a program still writes its entry point itself, by exporting `wasi:http/handler` or `wasi:cli/run` (§ 2.4.2, § 17.1). It is a library like the others, which gets no special treatment from the compiler: its functions are compiled into the components that call them (§ 3.5), and what it does with WASI, a program can do too.
 
 The library also has an interface `internal`, the helpers that its other interfaces share. It is not meant for programs, and can change in any version.
 
@@ -32,78 +25,69 @@ The functions below are listed with their signatures; their bodies belong to the
 
 ## 17.1 Entry points
 
-`wasl:std/http` and `wasl:std/cli` each declare one function without body (§ 2.4.3): `handle` and `run`. The worlds `wasl:std/service` and `wasl:std/command` export the entry point of WASI and call that function. A world of the program includes one of them, and writes the function:
+An HTTP service is a world that exports `wasi:http/handler`, and a command is a world that exports `wasi:cli/run`, with the signatures of WASI (§ 2.4.2, § 15.7, § 15.8). The library only gives them helpers. A service written with it has the same four-line `handle`, which `weasel init --template http` writes (§ 14.2):
 
 ```wasl
+use wasi:http/types;
+use wasl:std/http;
+
+// Run it with `weasel serve hello_http`, then `curl http://127.0.0.1:8080/hello/karim`.
+world hello_http {
+  import wasi:http/types;
+
+  export wasi:http/handler {
+    async func handle(request: types::request) -> result<types::response, types::error_code> {
+      local answer = routes::route(request);
+      local (response, body) = http::response(answer);
+      task.return(result.ok(response));
+      http::write(body, answer.body);
+    }
+  }
+}
+
+interface routes {
+  async func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::get, "/"))
+      return http::reply(200, "text/plain", "Hello!\n");
+    if (http::on(request, http::method::get, "/hello/*"))
+      return http::reply(200, "text/plain", "Hello, " + http::segment(request, 1) + "!\n");
+    return http::not_found();
+  }
+}
+```
+
+- `route` is an ordinary function of the package: it reads the request and returns an `http::answer`, a plain record (§ 17.4). All the logic of the service is there, and a test calls it, or the functions it calls, without a server (§ 3.6).
+- `http::response(answer)` creates the response of `wasi:http`, and an `http::body`, the resource that holds the writable ends of its body (§ 7.12). `task.return` delivers the response to the host, then `http::write` writes the body, closes the stream and completes the trailers (§ 8.21).
+- `route` is async when it reads the body of the request, which `http::text` does (§ 17.4); otherwise it can be a plain `func`.
+
+A command written with the library:
+
+```wasl
+use wasi:cli/types;
 use wasl:std/cli;
 
+// Run it with `weasel run hello` or `weasel run hello Karim`.
 world hello {
-  include wasl:std/command {
-    async func run() -> result<_, string> {
-      print("Hello, world!\n");
+  import wasi:cli/environment;
+  import wasi:cli/types;
+  import wasi:cli/stdout;
+
+  export wasi:cli/run {
+    async func run() -> result {
+      local args = cli::args();
+      if (list.len(args) > 1)
+        cli::print("Hello, " + args[1] + "!\n");
+      else
+        cli::print("Hello, world!\n");
       return result.ok;
     }
   }
 }
 ```
 
-The two worlds are written in WaSL, in the library:
+**In the binary.** One component, which exports `wasi:http/handler` or `wasi:cli/run` and imports the interfaces of WASI that the world writes. The functions of the library that it reaches are internal functions of its module, called with a plain `call`, like the functions of the package (§ 2.3). The WIT of the world says exactly this (§ 13.1), and wasmtime, or any other host, runs the file as it is.
 
-```wasl
-// in wasl:std, simplified
-world command {
-  export wasi:cli/run {
-    async func run() -> result {
-      match (cli::run()) {
-        case ok {
-          return result.ok;
-        }
-        case err(message) {
-          cli::eprint("error: " + message + "\n");
-          return result.err;
-        }
-      }
-    }
-  }
-}
-
-world service {
-  export wasi:http/handler {
-    async func handle(req: types::request) -> result<types::response, types::error_code> {
-      local answer = http::handle(receive(req));
-      local (response, body) = start(answer);
-      task.return(result.ok(response));
-      finish(body, answer);
-    }
-  }
-}
-```
-
-**In the binary.** One component, which exports `wasi:cli/run` or `wasi:http/handler` and imports what the library and the program import from WASI. The exported function is the one of the library; it calls the function of the program, an internal function of the same module, with a plain `call` (§ 2.4.3). The WIT of the world says exactly this (§ 13.1), and wasmtime, or any other host, runs the file as it is.
-
-```
-build/hello.wasm, one component
-┌──────────────────────────────────────────────────────────────┐
-│  export wasi:cli/run (code of wasl:std) ──call──▶ run (hello) │
-└──────────────────────────────────────────────────────────────┘
-```
-
-**Why the library writes the export.** `handle` of `wasi:http/handler` must deliver its response with `task.return` before it writes the body (§ 8.21), and works on streams, futures and resources. A function that returns a `response` record is simpler to write, and the library does the rest once for every program. The price is that the whole body is in memory, in both directions (§ 17.7). A program that wants the streams exports `wasi:http/handler` itself, as in 0.4.
-
-### The world `service`
-
-For each request, the code of `service`:
-
-1. reads the method, the path, the query and the headers of the request of `wasi:http`; a header whose value is not valid UTF-8 is left out;
-2. reads the whole body, up to **10 MiB**; a longer body gets the response `413` without calling `handle`;
-3. calls `handle` with the `request` record (§ 17.4), and waits for its `response`;
-4. delivers a response of `wasi:http` with the status, the headers in their order, and a `content-length` header unless the program gave one, then writes the body.
-
-A trap in `handle` ends the request with the status `500` (§ 14.2). A status outside `100` to `599`, or a header that `wasi:http` refuses, is a trap.
-
-### The world `command`
-
-The code of `command` calls `run`. When it returns `result.ok`, the command exits with the code `0`. When it returns `result.err(message)`, the library writes `error: <message>` and a line feed on the standard error, and the command exits with the code `1`. A trap exits with the code `1` and the message of the host (§ 14.2).
+**WASI in the world.** The library calls WASI like any code of the package: a world that reaches a function of the library that calls `wasi:cli/stdout` imports `wasi:cli/stdout`, or it is E0221, whose message gives the `import` to add, and the package of WASI is a dependency of the project (E0215). So the WIT of a world lists every capability its component uses, whether the program or the library uses it.
 
 ## 17.2 `text`
 
@@ -165,8 +149,8 @@ interface json {
 ```
 
 - `value` is the JSON value of RFC 8259. It is a recursive type, so it never appears in the WIT (E0208): a function of an exported interface takes or returns the JSON **text**, a `string`, and converts it inside.
-- `parse(s)` reads one JSON value, with whitespace around it, as RFC 8259 defines it. The fields of an object keep their order; a name that appears twice keeps both. A number becomes the nearest `f64`. Anything else is `result.err` with a message that gives the position in bytes: `"expected `:` at 12"`.
-- `stringify(v)` writes `v` on one line, without spaces, with the fields in their order. A number that is an integer of at most 2⁵³ is written without decimal part (`3`, not `3.0`); NaN and the infinities, which JSON does not have, are written `null`. Strings are escaped as RFC 8259 requires, and the other characters are written as they are.
+- `parse(s)` reads one JSON value, with whitespace around it, as RFC 8259 defines it. The fields of an object keep their order; a name that appears twice keeps both. A number becomes an `f64`: exactly the nearest one when it has at most 15 significant digits and an exponent from `-22` to `22`, which covers integers up to 2⁵³ and the usual decimals, and a close one otherwise, which can differ from the nearest in its last digits near the limits of `f64`. Anything else is `result.err` with a message that gives the position in bytes: `"expected `:` at 12"`.
+- `stringify(v)` writes `v` on one line, without spaces, with the fields in their order. A number that is an integer of at most 2⁵³ is written without decimal part (`3`, not `3.0`); another number is written with the fewest of 15, 16 or 17 significant digits that `parse` reads back as the same `f64`, `0.1`, `2.5e21` or `1e-7`, and with an exponent below `-6` or from `17` up; NaN and the infinities, which JSON does not have, are written `null`. Strings are escaped as RFC 8259 requires, and the other characters are written as they are.
 - `field(v, name)` is the value of the first field named `name` when `v` is an object, `option.none` otherwise. The `as_…` functions return the payload when `v` has that case; `as_u64` when `v` is a number that is an integer from `0` to 2⁵³, the integers that an `f64` holds exactly. `from_u64(n)` is `number(f64(n))` (§ 10.5).
 
 Reading a record from JSON is written by hand, with `?` on each field:
@@ -190,136 +174,136 @@ interface shop {
 ## 17.4 `http`
 
 ```wasl
+use wasi:http/types;
+
 interface http {
-  variant method {
-    get, head, post, put, delete, connect, options, trace, patch,
-    other(string),
-  }
+  type method = types::method;
 
-  record request {
-    method: method,
-    path: string,
-    query: option<string>,
-    headers: list<tuple<string, string>>,
-    body: list<u8>,
-  }
-
-  record response {
+  record answer {
     status: u16,
-    headers: list<tuple<string, string>>,
-    body: list<u8>,
+    content_type: string,
+    body: string,
   }
 
-  async func handle(request: request) -> response;
+  resource body {
+    contents: stream_writer<u8>,
+    trailers: future_writer<result<option<types::trailers>, types::error_code>>,
+  }
 
-  func on(request: request, m: method, pattern: string) -> bool { … }
-  func segment(request: request, index: u32) -> string { … }
-  func reply(status: u16, content_type: string, body: string) -> response { … }
-  func not_found() -> response { … }
-  func header(request: request, name: string) -> option<string> { … }
-  func query_param(request: request, name: string) -> option<string> { … }
-  func body_text(request: request) -> option<string> { … }
+  func on(request: borrow<types::request>, m: method, pattern: string) -> bool { … }
+  func segment(request: borrow<types::request>, index: u32) -> string { … }
+  func path(request: borrow<types::request>) -> string { … }
+  func header(request: borrow<types::request>, name: string) -> option<string> { … }
+  func query_param(request: borrow<types::request>, name: string) -> option<string> { … }
+  async func text(request: types::request) -> result<string, string> { … }
+
+  func reply(status: u16, content_type: string, body: string) -> answer { … }
+  func not_found() -> answer { … }
+  func response(a: answer) -> tuple<types::response, body> { … }
+  async func write(b: body, s: string) { … }
 }
 ```
 
-- `handle` is the function that a service writes (§ 17.1). It always returns a response: a request that the service does not handle gets a `404` or a `400` that the code returns, and a bug is a trap, which the host turns into a `500`.
-- **The method** is the `method` variant of `wasi:http`, with the same cases: a method that has no case of its own is `other("PURGE")`. A misspelled case, `method::gte`, is a compile-time error (E0307). Two methods are compared with `==` (§ 8.3): for a case without payload, this compares the tags.
-- **The request.** `path` is the path as received, without the query: `"/products/2"`. `query` is what follows the `?`, without it, or `option.none`. `headers` are the headers in their order, with their names in lowercase, as `wasi:http` gives them. `body` is the whole body (§ 17.1).
-- `reply(status, content_type, body)` is a response with the header `content-type` and the bytes of `body`. A response with other headers is written as a record literal. `not_found()` is `reply(404, "text/plain", "not found\n")`.
-- `header(request, name)` is the value of the first header named `name`, compared without case. `query_param(request, name)` is the value of the first parameter `name` of the query, with `+` and the `%XX` escapes decoded, or `option.none`. `body_text(request)` is the body if it is valid UTF-8.
+**Reading the request.** The request is the `types::request` of `wasi:http`, which `handle` receives.
 
-**Routes.** A service chooses what to do with `if`s, tried in the order of the code: the first that matches wins.
-
-```wasl
-use wasl:std/http;
-use wasl:std/json;
-
-world catalog {
-  include wasl:std/service {
-    async func handle(request: request) -> response {
-      if (on(request, method::get, "/products"))
-        return reply(200, "application/json", json::stringify(api::all()));
-      if (on(request, method::get, "/products/*"))
-        return api::one(segment(request, 1));
-      if (on(request, method::post, "/products"))
-        return api::create(request.body);
-      return not_found();
-    }
-  }
-}
-```
-
+- **The method.** `http::method` is an alias of the `method` variant of `wasi:http` (§ 7.14), with its cases: `http::method::get`, `http::method::post`, and `http::method::other("PURGE")` for a method without a case of its own. A misspelled case, `http::method::gte`, is a compile-time error (E0307). `request.get_method() == http::method::get` compares two methods (§ 8.3).
 - `on(request, m, pattern)` is true when the method of the request is `m` and its path matches the pattern. The path and the pattern are split on `/`, without empty segments: they match when they have the same number of segments and each segment of the pattern is `*`, which stands for any one segment, or equals the segment of the path, with its `%XX` escapes decoded. `"/products/*"` matches `/products/2` and `/products/2/`, not `/products` or `/products/2/reviews`; `"/"` matches `/`.
 - `segment(request, index)` is the segment of the path at `index`, counted from 0, with its `%XX` escapes decoded: for `/products/2`, `segment(request, 1)` is `"2"`. An index past the last segment is a trap, like an index past the end of a list (§ 8.13); after an `on` whose pattern has that segment, it cannot happen.
-- A route calls an ordinary function of an interface of the package with its parameters, which a test calls directly (§ 3.6). `request.method == method::get` and `request.path == "/"` remain available for what `on` does not express.
+- `path(request)` is the path as received, without the query: `"/products/2"`; `"/"` when the request has none.
+- `header(request, name)` is the value of the first header named `name`, compared without case, if it is valid UTF-8. `query_param(request, name)` is the value of the first parameter `name` of the query, with `+` and the `%XX` escapes decoded, or `option.none`.
+- `text(request)` reads the whole body, up to **10 MiB**, and returns it if it is valid UTF-8, or `result.err` with a message. It takes the request, as `types::request::consume_body` does: the request cannot be used after it (§ 9.9), so a route calls `on` and `segment` first.
+
+**Routes.** A service chooses what to do with `if`s, tried in the order of the code: the first that matches wins. A route calls an ordinary function of the package with its parameters, which a test calls directly (§ 3.6).
+
+```wasl
+interface routes {
+  async func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::get, "/products"))
+      return http::reply(200, "application/json", json::stringify(api::all()));
+    if (http::on(request, http::method::get, "/products/*"))
+      return api::one(http::segment(request, 1));
+    if (http::on(request, http::method::post, "/products"))
+      return api::create(http::text(request));
+    return http::not_found();
+  }
+}
+```
+
+**Answering.**
+
+- `answer` is what a route returns: a status, the value of the `content-type` header, and the body, as text. It is a plain record, which a test compares with `==` (§ 8.3). `reply(status, content_type, body)` builds one; `not_found()` is `reply(404, "text/plain", "not found\n")`.
+- `response(a)` creates the response of `wasi:http`, with the status and the `content-type` header of `a`, and its `body`: the resource that holds the writable end of the body stream and of the trailers future (§ 7.12). A status outside `100` to `599` is a trap.
+- `write(b, s)` writes the bytes of `s` on the body stream, closes it, and completes the trailers without trailers. It takes `b`. A `body` released without `write`, for instance when `handle` returns early, traps, as a `future_writer` released without its value does (§ 9.9).
+- `handle` calls `response` before `task.return`, and `write` after it: the body stream has no buffer, so the host must have the response before the body is written (§ 8.21).
 
 ## 17.5 `cli`
 
 ```wasl
 interface cli {
-  async func run() -> result<_, string>;
-
   func args() -> list<string> { … }
   func env(name: string) -> option<string> { … }
   async func print(s: string) { … }
   async func eprint(s: string) { … }
   async func read_all() -> result<string, string> { … }
+  async func fail(message: string) -> result { … }
 }
 ```
 
-- `run` is the function that a command writes (§ 17.1).
-- `args()` is the list of the arguments of the command, its own name first, as WASI gives them: `weasel run wc notes.txt` gives `["wc", "notes.txt"]` (§ 14.2). It can be called from any function, async or not, as often as needed.
+- `args()` is the list of the arguments of the command, its own name first, as `wasi:cli/environment` gives them: `weasel run wc notes.txt` gives `["wc", "notes.txt"]` (§ 14.2). It is not async, and can be called from any function.
 - `env(name)` is the value of the environment variable `name`, or `option.none`.
 - `print(s)` writes `s` on the standard output, `eprint(s)` on the standard error, and both wait until the host has taken the bytes. No line feed is added.
 - `read_all()` reads the standard input to its end, and returns it as text, or `result.err` if it is not valid UTF-8 or cannot be read.
+- `fail(message)` writes `error: <message>` and a line feed on the standard error, and returns `result.err`, the error of `wasi:cli/run`, with which the command exits with the code `1`: `return cli::fail("usage: wc < file");`.
 
-`print`, `eprint` and `read_all` are async, as the streams of WASI 0.3 are: only an async function calls them (E0416), so a function that prints is an `async func`, and so are its callers. `args` and `env` are not async.
+`print`, `eprint`, `read_all` and `fail` are async, as the streams of WASI 0.3 are: only an async function calls them (E0416), so a function that prints is an `async func`, and so are its callers. `args` and `env` are not async.
 
 ```wasl
+use wasi:cli/types;
 use wasl:std/cli;
 use wasl:std/text;
 
 // wc: counts the words of the standard input, `weasel run wc < notes.txt`
 world wc {
-  include wasl:std/command {
-    async func run() -> result<_, string> {
-      if (list.len(args()) > 1)
-        return result.err("usage: wc < file");
-      local words = 0;
-      for (line in text::lines(read_all()?)) {
-        for (w in text::split(line, " ")) {
-          if (w != "")
-            words = words + 1;
+  import wasi:cli/environment;
+  import wasi:cli/types;
+  import wasi:cli/stdin;
+  import wasi:cli/stdout;
+  import wasi:cli/stderr;
+
+  export wasi:cli/run {
+    async func run() -> result {
+      if (list.len(cli::args()) > 1)
+        return cli::fail("usage: wc < file");
+      match (cli::read_all()) {
+        case ok(input) {
+          cli::print(s32.to_string(count::words(input)) + " words\n");
+          return result.ok;
+        }
+        case err(message) {
+          return cli::fail(message);
         }
       }
-      print(s32.to_string(words) + " words\n");
-      return result.ok;
     }
   }
 }
-```
 
-The program of `weasel init --template cli` is:
-
-```wasl
-use wasl:std/cli;
-
-// Run it with `weasel run hello` or `weasel run hello Karim`.
-world hello {
-  include wasl:std/command {
-    async func run() -> result<_, string> {
-      local args = args();
-      if (list.len(args) > 1)
-        print("Hello, " + args[1] + "!\n");
-      else
-        print("Hello, world!\n");
-      return result.ok;
+interface count {
+  func words(input: string) -> s32 {
+    local words = 0;
+    for (line in text::lines(input)) {
+      for (w in text::split(line, " ")) {
+        if (w != "")
+          words = words + 1;
+      }
     }
+    return words;
   }
 }
 ```
 
 ## 17.6 `fs`
+
+*Specified, not available yet, planned for 0.6.* The directories that the host gives a program come from `preopens::get_directories` of `wasi:filesystem`, a `list<tuple<descriptor, string>>`: a list of handles, which WaSL cannot hold yet (E0220). `fs` waits for a rule that takes such a list apart.
 
 ```wasl
 interface fs {
@@ -339,6 +323,7 @@ interface fs {
 
 What the library of 0.5 does not do, and what to do instead:
 
-- **Streaming.** The body of a request and of a response is in memory, whole, and limited to 10 MiB for a request (§ 17.1). A service that streams, such as a large download or server-sent events, exports `wasi:http/handler` itself (§ 15.8), with streams, futures and `task.return`.
+- **Streaming.** `http::text` reads the whole body of a request, up to 10 MiB, and `http::write` writes the whole body of a response at once. A service that streams, such as a large download or server-sent events, writes its body with the streams of `wasi:http` itself (§ 15.8).
+- **Binary bodies and other headers.** An `answer` has a text body and one header, `content-type`. A service that needs more builds the `types::response` itself, with `types::fields`.
 - **Outgoing requests.** `wasl:std/http` serves requests but does not send them. A service that calls another HTTP service imports `wasi:http/client` itself, until the library offers it.
 - **The rest of WASI.** Clocks, random numbers, sockets and the other interfaces of WASI are imported directly (§ 2.5).

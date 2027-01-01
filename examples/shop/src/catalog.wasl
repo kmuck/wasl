@@ -1,23 +1,33 @@
+use wasi:http/types;
 use wasl:std/http;
 use wasl:std/json;
 
 /// The catalog service: `GET /products` and `GET /products/{id}`.
 /// Run it with `weasel serve catalog`, then `curl http://127.0.0.1:8080/products/2`.
 world catalog {
-  include wasl:std/service {
-    async func handle(request: request) -> response {
-      if (on(request, method::get, "/products"))
-        return reply(200, "application/json", json::stringify(shop::products_json()));
-      if (on(request, method::get, "/products/*"))
-        return catalog_api::product(segment(request, 1));
-      return not_found();
+  import wasi:http/types;
+
+  export wasi:http/handler {
+    async func handle(request: types::request) -> result<types::response, types::error_code> {
+      local answer = catalog_api::route(request);
+      local (response, body) = http::response(answer);
+      task.return(result.ok(response));
+      http::write(body, answer.body);
     }
   }
 }
 
 interface catalog_api {
 
-  func product(id: string) -> http::response {
+  func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::get, "/products"))
+      return http::reply(200, "application/json", json::stringify(shop::products_json()));
+    if (http::on(request, http::method::get, "/products/*"))
+      return product(http::segment(request, 1));
+    return http::not_found();
+  }
+
+  func product(id: string) -> http::answer {
     match (find(id)) {
       case some(p) {
         return http::reply(200, "application/json", json::stringify(shop::product_json(p)));

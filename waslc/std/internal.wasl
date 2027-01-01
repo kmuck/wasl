@@ -1,0 +1,300 @@
+// The standard library `wasl:std` (docs/spec_v0.5, chapter 17): the helpers that its
+// other interfaces share.
+
+/// Helpers of the library, used by its other interfaces. They are not meant for
+/// programs, and may change in any version.
+interface internal {
+  /// Whether the bytes of `part` are in `b` at position `i`.
+  func bytes_at(b: list<u8>, i: u32, part: list<u8>) -> bool {
+    if (i + list.len(part) > list.len(b))
+      return false;
+    local k: u32 = 0;
+    while (k < list.len(part)) {
+      if (b[i + k] != part[k])
+        return false;
+      k = k + 1;
+    }
+    return true;
+  }
+
+  /// The bytes of `b` from `start` to `end` (excluded).
+  func copy(b: list<u8>, start: u32, end: u32) -> list<u8> {
+    local out: list<mut u8> = list.filled(end - start, 0);
+    local k: u32 = 0;
+    while (start + k < end) {
+      out[k] = b[start + k];
+      k = k + 1;
+    }
+    return list.freeze(out);
+  }
+
+  /// The string of the bytes of `b` from `start` to `end`, which are the bounds of
+  /// characters.
+  func cut(b: list<u8>, start: u32, end: u32) -> string {
+    match (string.from_bytes(copy(b, start, end))) {
+      case some(s) {
+        return s;
+      }
+      case none {
+        return "";
+      }
+    }
+  }
+
+  /// Whether `c` is a space, a tab, a carriage return or a line feed.
+  func is_space(c: u8) -> bool {
+    return c == 32 || c == 9 || c == 13 || c == 10;
+  }
+
+  /// `s` with each byte from `low` to `high` shifted by `delta`, modulo 256.
+  func shift_case(s: string, low: u8, high: u8, delta: u8) -> string {
+    local b = list.copy(string.bytes(s));
+    local i: u32 = 0;
+    while (i < list.len(b)) {
+      if (b[i] >= low && b[i] <= high)
+        b[i] = u8.wrapping_add(b[i], delta);
+      i = i + 1;
+    }
+    match (string.from_bytes(list.freeze(b))) {
+      case some(out) {
+        return out;
+      }
+      case none {
+        return s;
+      }
+    }
+  }
+
+  /// `buf` with the bytes of `more` written from position `n`, grown when needed.
+  func append(buf: list<mut u8>, n: u32, more: list<u8>) -> list<mut u8> {
+    local out = buf;
+    if (n + list.len(more) > list.len(buf)) {
+      local size = list.len(buf) * 2;
+      while (size < n + list.len(more))
+        size = size * 2;
+      out = list.filled(size, 0);
+      local i: u32 = 0;
+      while (i < n) {
+        out[i] = buf[i];
+        i = i + 1;
+      }
+    }
+    local k: u32 = 0;
+    while (k < list.len(more)) {
+      out[n + k] = more[k];
+      k = k + 1;
+    }
+    return out;
+  }
+
+  /// The first `n` bytes of `buf`.
+  func prefix(buf: list<mut u8>, n: u32) -> list<u8> {
+    local out: list<mut u8> = list.filled(n, 0);
+    local i: u32 = 0;
+    while (i < n) {
+      out[i] = buf[i];
+      i = i + 1;
+    }
+    return list.freeze(out);
+  }
+
+  /// Whether `path` matches `pattern` segment by segment, where `*` stands for any
+  /// one segment and the other segments are compared with the decoded ones of
+  /// `path`. Empty segments are skipped, as in `segments`. Allocates only for a
+  /// segment with a `%` escape.
+  func matches(path: string, pattern: string) -> bool {
+    local a = string.bytes(path);
+    local b = string.bytes(pattern);
+    local i: u32 = 0;
+    local j: u32 = 0;
+    while (true) {
+      while (i < list.len(a) && a[i] == 47)
+        i = i + 1;
+      while (j < list.len(b) && b[j] == 47)
+        j = j + 1;
+      if (i == list.len(a) || j == list.len(b))
+        return i == list.len(a) && j == list.len(b);
+      local ai = i;
+      local escaped = false;
+      while (i < list.len(a) && a[i] != 47) {
+        if (a[i] == 37)
+          escaped = true;
+        i = i + 1;
+      }
+      local bj = j;
+      while (j < list.len(b) && b[j] != 47)
+        j = j + 1;
+      if (j - bj == 1 && b[bj] == 42)
+        continue;
+      if (escaped) {
+        if (decode(cut(a, ai, i), false) != cut(b, bj, j))
+          return false;
+      } else {
+        if (i - ai != j - bj)
+          return false;
+        local k: u32 = 0;
+        while (k < i - ai) {
+          if (a[ai + k] != b[bj + k])
+            return false;
+          k = k + 1;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// The segment at `index` of a path, from 0, without the empty ones. An index past
+  /// the last segment traps.
+  func nth_segment(path: string, index: u32) -> string {
+    local a = string.bytes(path);
+    local i: u32 = 0;
+    local n: u32 = 0;
+    while (true) {
+      while (i < list.len(a) && a[i] == 47)
+        i = i + 1;
+      if (i == list.len(a))
+        trap();
+      local start = i;
+      while (i < list.len(a) && a[i] != 47)
+        i = i + 1;
+      if (n == index)
+        return cut(a, start, i);
+      n = n + 1;
+    }
+    return "";
+  }
+
+  /// The segments of a path, without the empty ones.
+  func segments(path: string) -> list<string> {
+    local parts = text::split(path, "/");
+    local count: u32 = 0;
+    for (s in parts) {
+      if (s != "")
+        count = count + 1;
+    }
+    local out: list<mut string> = list.filled(count, "");
+    local k: u32 = 0;
+    for (s in parts) {
+      if (s != "") {
+        out[k] = s;
+        k = k + 1;
+      }
+    }
+    return list.freeze(out);
+  }
+
+  /// `s` with its `%XX` escapes decoded, and `+` as a space when `plus`. An invalid
+  /// escape is kept as it is; a result that is not UTF-8 gives `s`.
+  func decode(s: string, plus: bool) -> string {
+    local b = string.bytes(s);
+    local plain = true;
+    for (c in b) {
+      if (c == 37 || (plus && c == 43))
+        plain = false;
+    }
+    if (plain)
+      return s;
+    local out: list<mut u8> = list.filled(list.len(b), 0);
+    local i: u32 = 0;
+    local n: u32 = 0;
+    while (i < list.len(b)) {
+      local c = b[i];
+      if (c == 37 && i + 2 < list.len(b) && hex(b[i + 1]) < 16 && hex(b[i + 2]) < 16) {
+        out[n] = hex(b[i + 1]) * 16 + hex(b[i + 2]);
+        i = i + 3;
+      } else {
+        if (plus && c == 43)
+          out[n] = 32;
+        else
+          out[n] = c;
+        i = i + 1;
+      }
+      n = n + 1;
+    }
+    match (string.from_bytes(prefix(out, n))) {
+      case some(d) {
+        return d;
+      }
+      case none {
+        return s;
+      }
+    }
+  }
+
+  /// The value of a hexadecimal digit, or 16.
+  func hex(c: u8) -> u8 {
+    if (c >= 48 && c <= 57)
+      return c - 48;
+    if (c >= 65 && c <= 70)
+      return c - 55;
+    if (c >= 97 && c <= 102)
+      return c - 87;
+    return 16;
+  }
+
+  /// Traps, with the trap of a conversion out of range (§ 10.5).
+  func trap() {
+    local n: u32 = 256;
+    local b = u8(n);
+  }
+
+  /// Bytes that grow at the end, for building text.
+  resource buffer {
+    data: mut list<mut u8>,
+    len: mut u32,
+
+    static func new() -> buffer {
+      return buffer { data: list.filled(64, 0), len: 0 };
+    }
+
+    func push(c: u8) {
+      if (self.len == list.len(self.data))
+        self.data = append(self.data, self.len, [c]);
+      else
+        self.data[self.len] = c;
+      self.len = self.len + 1;
+    }
+
+    func add(s: string) {
+      local b = string.bytes(s);
+      self.data = append(self.data, self.len, b);
+      self.len = self.len + list.len(b);
+    }
+
+    /// Adds the UTF-8 bytes of the code point `u`.
+    func push_code_point(u: u32) {
+      if (u < 128)
+        self.push(u8(u));
+      else if (u < 2048) {
+        self.push(u8(192 + u / 64));
+        self.push(u8(128 + u % 64));
+      } else if (u < 65536) {
+        self.push(u8(224 + u / 4096));
+        self.push(u8(128 + u / 64 % 64));
+        self.push(u8(128 + u % 64));
+      } else {
+        self.push(u8(240 + u / 262144));
+        self.push(u8(128 + u / 4096 % 64));
+        self.push(u8(128 + u / 64 % 64));
+        self.push(u8(128 + u % 64));
+      }
+    }
+
+    /// The bytes as text, if they are UTF-8.
+    func finish() -> option<string> {
+      return string.from_bytes(prefix(self.data, self.len));
+    }
+
+    /// The bytes as text, which is UTF-8.
+    func text() -> string {
+      match (self.finish()) {
+        case some(s) {
+          return s;
+        }
+        case none {
+          return "";
+        }
+      }
+    }
+  }
+}

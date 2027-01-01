@@ -78,3 +78,30 @@ jobs:
           test "$(curl -sS --max-time 10 http://127.0.0.1:8080/karim)" = "Hello, /karim!"
           kill $server
           wait $server
+      # The target program of 0.5 (§ 15.10): two services and a command that share one
+      # logic and the standard library, formatted, built, tested, served and run.
+      - name: Run examples/shop
+        if: matrix.crate == 'weasel'
+        working-directory: examples/shop
+        run: |
+          weasel=../../weasel/target/debug/weasel
+          $weasel fmt --check
+          $weasel build --all
+          test -f build/catalog.wasm && test -f build/orders.wasm && test -f build/shopctl.wasm
+          out=$($weasel test)
+          echo "$out"
+          echo "$out" | grep -q "8 passed"
+          $weasel serve catalog --addr 127.0.0.1:8081 &
+          catalog=$!
+          $weasel serve orders --addr 127.0.0.1:8082 &
+          orders=$!
+          for port in 8081 8082; do
+            for i in $(seq 1 300); do curl -s -o /dev/null http://127.0.0.1:$port/ && break; sleep 0.1; done
+          done
+          test "$(curl -sS --max-time 10 http://127.0.0.1:8081/products/2)" = '{"id":2,"name":"notebook","price":420}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X DELETE http://127.0.0.1:8081/products/2)" = "404"
+          test "$(curl -sS --max-time 10 -d '{"customer": "ada", "lines": [{"product_id": 1, "quantity": 3}]}' http://127.0.0.1:8082/orders)" = '{"total":450}'
+          kill $catalog $orders
+          wait $catalog
+          wait $orders
+          test "$(echo '{"customer": "ada", "lines": [{"product_id": 3, "quantity": 2}]}' | $weasel run shopctl)" = "ada: 18.00"

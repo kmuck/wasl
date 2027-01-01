@@ -1,22 +1,41 @@
+use wasi:http/types;
 use wasl:std/http;
 
 /// The orders service: `POST /orders` with an order in JSON answers its total.
 /// Run it with `weasel serve orders`, then
 /// `curl -d '{"customer": "ada", "lines": [{"product_id": 1, "quantity": 3}]}' http://127.0.0.1:8080/orders`.
 world orders {
-  include wasl:std/service {
-    async func handle(request: request) -> response {
-      if (on(request, method::post, "/orders"))
-        return checkout::quote(request);
-      return not_found();
+  import wasi:http/types;
+
+  export wasi:http/handler {
+    async func handle(request: types::request) -> result<types::response, types::error_code> {
+      local answer = checkout::route(request);
+      local (response, body) = http::response(answer);
+      task.return(result.ok(response));
+      http::write(body, answer.body);
     }
   }
 }
 
 interface checkout {
 
-  func quote(request: http::request) -> http::response {
-    match (read_order(request)) {
+  async func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::post, "/orders")) {
+      match (http::text(request)) {
+        case ok(body) {
+          return quote(body);
+        }
+        case err(message) {
+          return http::reply(400, "text/plain", message + "\n");
+        }
+      }
+    }
+    return http::not_found();
+  }
+
+  /// The answer to an order written in JSON: its total, or why it is invalid.
+  func quote(body: string) -> http::answer {
+    match (shop::order_from_json(body)) {
       case ok(order) {
         match (shop::total(order)) {
           case ok(cents) {
@@ -29,17 +48,6 @@ interface checkout {
       }
       case err(message) {
         return http::reply(400, "text/plain", message + "\n");
-      }
-    }
-  }
-
-  func read_order(request: http::request) -> result<shop::order, string> {
-    match (http::body_text(request)) {
-      case some(body) {
-        return shop::order_from_json(body);
-      }
-      case none {
-        return result.err("the body is not UTF-8");
       }
     }
   }

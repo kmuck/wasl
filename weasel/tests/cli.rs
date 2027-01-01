@@ -202,6 +202,53 @@ fn worlds() {
 
     ok(dir, &["clean"]);
     assert!(!dir.join("build").exists());
+
+    // `--all` builds every world, in declaration order, and takes no world.
+    let run = weasel(dir, &["build", "--all"]);
+    assert!(run.success, "{}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        "Built `build/app.wasm`\nBuilt `build/other.wasm`\n"
+    );
+    assert_eq!(weasel(dir, &["build", "app", "--all"]).code, Some(2));
+}
+
+#[test]
+fn fmt() {
+    let messy = "interface math {\nfunc add(a:s32,b:s32)->s32{return a+b;}\n}\n";
+    let tidy = "interface math {\n  func add(a: s32, b: s32) -> s32 {\n    return a + b;\n  }\n}\n";
+    let dir = project(&[
+        ("src/math.wasl", messy),
+        (
+            "src/ok.wasl",
+            "interface ok {\n  func one() -> u8 {\n    return 1;\n  }\n}\n",
+        ),
+        (
+            "tests/math_test.wasl",
+            "interface math_test {\nfunc t() -> result<_, string> { return result.ok; }\n}\n",
+        ),
+    ]);
+    let dir = dir.path();
+    // `--check` writes nothing, lists the files to change and fails.
+    let run = weasel(dir, &["fmt", "--check"]);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(run.stdout, "src/math.wasl\ntests/math_test.wasl\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("src/math.wasl")).unwrap(),
+        messy
+    );
+    // `fmt` rewrites them, after which `--check` passes.
+    ok(dir, &["fmt"]);
+    assert_eq!(fs::read_to_string(dir.join("src/math.wasl")).unwrap(), tidy);
+    ok(dir, &["fmt", "--check"]);
+    // A file with a syntax error is reported and left as it is.
+    fs::write(dir.join("src/bad.wasl"), "interface bad { func f( }").unwrap();
+    let err = fails(dir, &["fmt"]);
+    assert!(err.contains("src/bad.wasl:1:"), "{err}");
+    assert_eq!(
+        fs::read_to_string(dir.join("src/bad.wasl")).unwrap(),
+        "interface bad { func f( }"
+    );
 }
 
 #[test]
@@ -737,37 +784,9 @@ interface work {
     );
 }
 
-/// The interfaces of `wasi:cli@0.3.0` that the tests use, as WASI publishes them.
-const WASI_CLI: &str = "
-package wasi:cli@0.3.0;
+/// The interfaces of `wasi:cli@0.3.0`, as WASI publishes them.
+const WASI_CLI: &str = include_str!("../../waslc/tests/fixtures/wasi_cli_0_3_0.wit");
 
-interface environment {
-  get-arguments: func() -> list<string>;
-}
-
-interface exit {
-  exit: func(status: result);
-}
-
-interface run {
-  run: async func() -> result;
-}
-
-interface types {
-  enum error-code {
-    io,
-    illegal-byte-sequence,
-    pipe,
-  }
-}
-
-interface stdout {
-  use types.{error-code};
-  write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
-}
-";
-
-/// The interface of `wasi:clocks@0.3.0` that `wasi:http/types` uses.
 const WASI_CLOCKS: &str = "
 package wasi:clocks@0.3.0;
 
@@ -892,11 +911,14 @@ fn run() {
 const SERVICE: &str = r#"
 use wasi:http/types;
 
+global served: mut u32 = 0;
+
 world service {
   import wasi:http/types;
 
   export wasi:http/handler {
     async func handle(request: types::request) -> result<types::response, types::error_code> {
+      served = served + 1;
       local path: string = "/";
       match (request.get_path_with_query()) {
         case some(p) {
@@ -922,7 +944,10 @@ world service {
       if (path == "/late") {
         zero = 1 / zero;
       }
-      stream.write(body_tx, string.bytes(path + "!\n"));
+      local text = path + "!\n";
+      if (path == "/count")
+        text = u32.to_string(served) + "\n";
+      stream.write(body_tx, string.bytes(text));
       stream.close(body_tx);
       future.write(trailers_tx, result.ok(option.none));
     }
@@ -976,6 +1001,40 @@ fn get(addr: &str, path: &str) -> (u16, String) {
 /// `SIGTERM`.
 #[cfg(unix)]
 #[test]
+fn serve_reuse() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let dir = wasi_project(SERVICE);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weasel"))
+        .args(["serve", "service", "--addr", "127.0.0.1:0"])
+        .current_dir(dir.path())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    stderr.read_line(&mut line).unwrap();
+    let addr = line
+        .strip_prefix("Serving `service` on http://")
+        .unwrap_or_else(|| panic!("{line}"))
+        .trim()
+        .to_string();
+    // The next request goes to the instance of the last one, whose global goes on
+    // counting.
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 2\n".to_string()));
+    assert_eq!(get(&addr, "/karim"), (200, "Hello, /karim!\n".to_string()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 4\n".to_string()));
+    // An instance that trapped is dropped: the next request gets a new one.
+    assert_eq!(get(&addr, "/trap"), (500, String::new()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn serve() {
     use std::io::{BufRead, BufReader, Read};
     use std::process::Stdio;
@@ -988,7 +1047,7 @@ fn serve() {
     );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_weasel"))
-        .args(["serve", "service", "--addr", "127.0.0.1:0"])
+        .args(["serve", "service", "--addr", "127.0.0.1:0", "--fresh"])
         .current_dir(dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1008,8 +1067,11 @@ fn serve() {
     assert_eq!(get(&addr, "/err"), (500, String::new()));
     // A trap after the response ends its body.
     assert_eq!(get(&addr, "/late"), (200, "Hello, ".to_string()));
-    // Each request has its own instance: the service goes on after a trap.
+    // The service goes on after a trap.
     assert_eq!(get(&addr, "/again"), (200, "Hello, /again!\n".to_string()));
+    // With `--fresh`, a new instance for each request: the global starts again.
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
 
     // `SIGTERM` ends the service with the exit code 0.
     let killed = Command::new("kill")
@@ -1090,6 +1152,7 @@ fn init_templates() {
     let root = dir.path().join("greet");
     offline(&root, "cli");
     assert_eq!(ok(&root, &["run", "greet"]), "Hello, world!\n");
+    assert_eq!(ok(&root, &["run", "greet", "Karim"]), "Hello, Karim!\n");
 
     let run = weasel(
         dir.path(),
@@ -1104,16 +1167,12 @@ fn init_templates() {
     let root = dir.path().join("hello-web");
     offline(&root, "http");
     assert_eq!(ok(&root, &["check"]), "");
-    // The service is the program of § 15.8, with the name of the project.
+    // The service is the program of § 17.1, with the name of the project.
     let source = fs::read_to_string(root.join("src/hello_web.wasl")).unwrap();
-    let example = include_str!("../../examples/hello-http/src/hello_http.wasl");
-    let body = |text: &str| text[text.find("  import wasi:http/types;").unwrap()..].to_string();
-    assert_eq!(
-        body(&source).replace(
-            "      // The host sends the response, then the handler writes its body.\n",
-            ""
-        ),
-        body(example)
+    assert!(source.contains("world hello_web {"), "{source}");
+    assert!(
+        source.contains("http::write(body, answer.body);"),
+        "{source}"
     );
 
     // `lib` is the default; an unknown template lists the three.

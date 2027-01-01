@@ -4,6 +4,7 @@ mod call;
 mod compose;
 mod deps;
 mod error;
+mod fmt;
 mod host;
 mod init;
 mod manifest;
@@ -66,7 +67,11 @@ enum Command {
     /// Compile a world into a component (build/<world>.wasm)
     Build {
         /// World to build
-        world: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        world: Option<String>,
+        /// Build every world of the package
+        #[arg(long)]
+        all: bool,
     },
     /// Check the project for errors without producing components
     Check,
@@ -101,11 +106,21 @@ enum Command {
         /// Address to listen on
         #[arg(long, value_name = "HOST:PORT", default_value = "127.0.0.1:8080")]
         addr: SocketAddr,
+        /// Give each request a new instance, whose globals start from their initial
+        /// values, instead of an instance whose request has ended
+        #[arg(long)]
+        fresh: bool,
     },
     /// Run the tests of the test files (tests/)
     Test {
         /// Run only the tests whose name (`interface::function`) contains this text
         filter: Option<String>,
+    },
+    /// Rewrite the source and test files in the layout of WaSL
+    Fmt {
+        /// Write nothing: print the files that would change, and fail if there is one
+        #[arg(long)]
+        check: bool,
     },
     /// Remove the build directory
     Clean,
@@ -126,7 +141,7 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<ExitCode> {
     match command {
         Command::Init { package, template } => init::init(&package, template)?,
-        Command::Build { world } => build(&world)?,
+        Command::Build { world, all } => build(world.as_deref(), all)?,
         Command::Check => {
             let project = Project::load()?;
             project.analyze()?;
@@ -153,8 +168,11 @@ fn run(command: Command) -> Result<ExitCode> {
             let (world, args) = command.split_first().expect("a world");
             return run::run(&Project::load()?, world, args);
         }
-        Command::Serve { world, addr } => serve::serve(&Project::load()?, &world, addr)?,
+        Command::Serve { world, addr, fresh } => {
+            serve::serve(&Project::load()?, &world, addr, !fresh)?
+        }
         Command::Test { filter } => return test::test(&mut Project::load()?, filter.as_deref()),
+        Command::Fmt { check } => return fmt::fmt(check),
         Command::Clean => {
             if Path::new(BUILD_DIR).exists() {
                 fs::remove_dir_all(BUILD_DIR)
@@ -166,14 +184,22 @@ fn run(command: Command) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn build(world: &str) -> Result<()> {
+/// Builds one world, or every world with `--all`, after one analysis (§ 14.2).
+fn build(world: Option<&str>, all: bool) -> Result<()> {
     let project = Project::load()?;
     let analysis = project.analyze()?;
-    let bytes = project.build(&analysis, world)?;
-    fs::create_dir_all(BUILD_DIR)
-        .map_err(|e| Error::new(format!("cannot create `{BUILD_DIR}`: {e}")))?;
-    let path = format!("{BUILD_DIR}/{world}.wasm");
-    fs::write(&path, bytes).map_err(|e| Error::new(format!("cannot write `{path}`: {e}")))?;
-    eprintln!("Built `{path}`");
+    let worlds: Vec<String> = if all {
+        analysis.worlds().iter().map(|w| w.name.clone()).collect()
+    } else {
+        vec![world.expect("a world").to_string()]
+    };
+    for world in &worlds {
+        let bytes = project.build(&analysis, world)?;
+        fs::create_dir_all(BUILD_DIR)
+            .map_err(|e| Error::new(format!("cannot create `{BUILD_DIR}`: {e}")))?;
+        let path = format!("{BUILD_DIR}/{world}.wasm");
+        fs::write(&path, bytes).map_err(|e| Error::new(format!("cannot write `{path}`: {e}")))?;
+        eprintln!("Built `{path}`");
+    }
     Ok(())
 }
