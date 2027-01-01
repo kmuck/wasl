@@ -18,7 +18,8 @@ interface json {
     local r = json_internal::reader::of(s);
     local v = json_internal::value(r, 0)?;
     r.skip_space();
-    if (!r.at_end()) return result.err(r.expected("the end of the text"));
+    if (!r.at_end())
+      return result.err(r.expected("the end of the text"));
     return result.ok(v);
   }
 
@@ -35,11 +36,11 @@ interface json {
       case object(fields) {
         for (f in fields) {
           local (key, x) = f;
-          if (key == name) return option.some(x);
+          if (key == name)
+            return option.some(x);
         }
         return option.none;
-      }
-      else {
+      } else {
         return option.none;
       }
     }
@@ -47,15 +48,21 @@ interface json {
 
   func as_text(v: value) -> option<string> {
     match (v) {
-      case text(s) { return option.some(s); }
-      else { return option.none; }
+      case text(s) {
+        return option.some(s);
+      } else {
+        return option.none;
+      }
     }
   }
 
   func as_number(v: value) -> option<f64> {
     match (v) {
-      case number(n) { return option.some(n); }
-      else { return option.none; }
+      case number(n) {
+        return option.some(n);
+      } else {
+        return option.none;
+      }
     }
   }
 
@@ -66,22 +73,29 @@ interface json {
         if (n >= 0.0 && n <= 9007199254740992.0 && f64(u64(n)) == n)
           return option.some(u64(n));
         return option.none;
+      } else {
+        return option.none;
       }
-      else { return option.none; }
     }
   }
 
   func as_bool(v: value) -> option<bool> {
     match (v) {
-      case boolean(b) { return option.some(b); }
-      else { return option.none; }
+      case boolean(b) {
+        return option.some(b);
+      } else {
+        return option.none;
+      }
     }
   }
 
   func as_array(v: value) -> option<list<value>> {
     match (v) {
-      case array(xs) { return option.some(xs); }
-      else { return option.none; }
+      case array(xs) {
+        return option.some(xs);
+      } else {
+        return option.none;
+      }
     }
   }
 
@@ -108,7 +122,8 @@ interface json_internal {
 
     /// The byte at the position, or 0 at the end.
     func peek() -> u8 {
-      if (self.pos >= list.len(self.b)) return 0;
+      if (self.pos >= list.len(self.b))
+        return 0;
       return self.b[self.pos];
     }
 
@@ -121,7 +136,8 @@ interface json_internal {
     func skip_space() {
       while (!self.at_end()) {
         local c = self.peek();
-        if (c != 32 && c != 9 && c != 10 && c != 13) return;
+        if (c != 32 && c != 9 && c != 10 && c != 13)
+          return;
         self.pos = self.pos + 1;
       }
     }
@@ -133,7 +149,8 @@ interface json_internal {
     /// Reads the bytes of `word` at the position.
     func word(word: string) -> bool {
       local w = string.bytes(word);
-      if (!internal::bytes_at(self.b, self.pos, w)) return false;
+      if (!internal::bytes_at(self.b, self.pos, w))
+        return false;
       self.pos = self.pos + list.len(w);
       return true;
     }
@@ -141,16 +158,24 @@ interface json_internal {
 
   /// Reads a value; `depth` counts the arrays and objects around it.
   func value(r: borrow<reader>, depth: u32) -> result<json::value, string> {
-    if (depth > 512) return result.err("too deep at " + u32.to_string(r.pos));
+    if (depth > 512)
+      return result.err("too deep at " + u32.to_string(r.pos));
     r.skip_space();
     local c = r.peek();
-    if (c == 123) return object(r, depth);
-    if (c == 91) return array(r, depth);
-    if (c == 34) return result.ok(json::value::text(text(r)?));
-    if (c == 45 || (c >= 48 && c <= 57)) return number(r);
-    if (r.word("true")) return result.ok(json::value::boolean(true));
-    if (r.word("false")) return result.ok(json::value::boolean(false));
-    if (r.word("null")) return result.ok(json::value::null);
+    if (c == 123)
+      return object(r, depth);
+    if (c == 91)
+      return array(r, depth);
+    if (c == 34)
+      return result.ok(json::value::text(text(r)?));
+    if (c == 45 || (c >= 48 && c <= 57))
+      return number(r);
+    if (r.word("true"))
+      return result.ok(json::value::boolean(true));
+    if (r.word("false"))
+      return result.ok(json::value::boolean(false));
+    if (r.word("null"))
+      return result.ok(json::value::null);
     return result.err(r.expected("a value"));
   }
 
@@ -165,7 +190,8 @@ interface json_internal {
     }
     while (true) {
       r.skip_space();
-      if (r.peek() != 34) return result.err(r.expected("a string"));
+      if (r.peek() != 34)
+        return result.err(r.expected("a string"));
       local key = text(r)?;
       r.skip_space();
       if (r.next() != 58) {
@@ -187,7 +213,8 @@ interface json_internal {
       n = n + 1;
       r.skip_space();
       local c = r.next();
-      if (c == 125) break;
+      if (c == 125)
+        break;
       if (c != 44) {
         r.pos = r.pos - 1;
         return result.err(r.expected("`,` or `}`"));
@@ -226,7 +253,8 @@ interface json_internal {
       n = n + 1;
       r.skip_space();
       local c = r.next();
-      if (c == 93) break;
+      if (c == 93)
+        break;
       if (c != 44) {
         r.pos = r.pos - 1;
         return result.err(r.expected("`,` or `]`"));
@@ -246,9 +274,11 @@ interface json_internal {
     r.next();
     local out = internal::buffer::new();
     while (true) {
-      if (r.at_end()) return result.err(r.expected("`\"`"));
+      if (r.at_end())
+        return result.err(r.expected("`\"`"));
       local c = r.next();
-      if (c == 34) break;
+      if (c == 34)
+        break;
       if (c < 32) {
         r.pos = r.pos - 1;
         return result.err(r.expected("an escaped control character"));
@@ -258,19 +288,27 @@ interface json_internal {
         continue;
       }
       local e = r.next();
-      if (e == 34 || e == 92 || e == 47) out.push(e);
-      else if (e == 98) out.push(8);
-      else if (e == 102) out.push(12);
-      else if (e == 110) out.push(10);
-      else if (e == 114) out.push(13);
-      else if (e == 116) out.push(9);
+      if (e == 34 || e == 92 || e == 47)
+        out.push(e);
+      else if (e == 98)
+        out.push(8);
+      else if (e == 102)
+        out.push(12);
+      else if (e == 110)
+        out.push(10);
+      else if (e == 114)
+        out.push(13);
+      else if (e == 116)
+        out.push(9);
       else if (e == 117) {
         local u = hex4(r)?;
         if (u >= 55296 && u <= 56319) {
           // A high surrogate, followed by its low one.
-          if (!r.word("\\u")) return result.err(r.expected("a low surrogate"));
+          if (!r.word("\\u"))
+            return result.err(r.expected("a low surrogate"));
           local low = hex4(r)?;
-          if (low < 56320 || low > 57343) return result.err(r.expected("a low surrogate"));
+          if (low < 56320 || low > 57343)
+            return result.err(r.expected("a low surrogate"));
           u = 65536 + (u - 55296) * 1024 + (low - 56320);
         } else if (u >= 56320 && u <= 57343) {
           return result.err(r.expected("a high surrogate first"));
@@ -282,8 +320,12 @@ interface json_internal {
       }
     }
     match (out.finish()) {
-      case some(s) { return result.ok(s); }
-      case none { return result.err("a string is not UTF-8"); }
+      case some(s) {
+        return result.ok(s);
+      }
+      case none {
+        return result.err("a string is not UTF-8");
+      }
     }
   }
 
@@ -330,11 +372,13 @@ interface json_internal {
     }
     if (r.peek() == 46) {
       r.next();
-      if (r.peek() < 48 || r.peek() > 57) return result.err(r.expected("a digit"));
+      if (r.peek() < 48 || r.peek() > 57)
+        return result.err(r.expected("a digit"));
       while (r.peek() >= 48 && r.peek() <= 57) {
         if (digits < 19) {
           mantissa = mantissa * 10 + u64(r.next() - 48);
-          if (mantissa != 0) digits = digits + 1;
+          if (mantissa != 0)
+            digits = digits + 1;
           exp = exp - 1;
         } else
           r.next();
@@ -343,24 +387,32 @@ interface json_internal {
     if (r.peek() == 101 || r.peek() == 69) {
       r.next();
       local sign: s32 = 1;
-      if (r.peek() == 43) r.next();
+      if (r.peek() == 43)
+        r.next();
       else if (r.peek() == 45) {
         sign = -1;
         r.next();
       }
-      if (r.peek() < 48 || r.peek() > 57) return result.err(r.expected("a digit"));
+      if (r.peek() < 48 || r.peek() > 57)
+        return result.err(r.expected("a digit"));
       local e: s32 = 0;
       while (r.peek() >= 48 && r.peek() <= 57) {
-        if (e < 100000) e = e * 10 + s32(r.next() - 48);
-        else r.next();
+        if (e < 100000)
+          e = e * 10 + s32(r.next() - 48);
+        else
+          r.next();
       }
       exp = exp + sign * e;
     }
     local x = f64(mantissa);
-    if (exp > 400) x = x * pow10(308) * pow10(308);
-    else if (exp < -400) x = 0.0;
-    else if (x != 0.0) x = scale(x, exp);
-    if (negative) x = -x;
+    if (exp > 400)
+      x = x * pow10(308) * pow10(308);
+    else if (exp < -400)
+      x = 0.0;
+    else if (x != 0.0)
+      x = scale(x, exp);
+    if (negative)
+      x = -x;
     return result.ok(json::value::number(x));
   }
 
@@ -376,7 +428,8 @@ interface json_internal {
       y = y / pow10(22);
       n = n + 22;
     }
-    if (n >= 0) return y * pow10(u32(n));
+    if (n >= 0)
+      return y * pow10(u32(n));
     return y / pow10(u32(-n));
   }
 
@@ -386,7 +439,8 @@ interface json_internal {
     local base = 10.0;
     local n = k;
     while (n > 0) {
-      if (n % 2 == 1) x = x * base;
+      if (n % 2 == 1)
+        x = x * base;
       base = base * base;
       n = n / 2;
     }
@@ -396,18 +450,27 @@ interface json_internal {
   /// Writes `v` to `out`.
   func write(out: borrow<internal::buffer>, v: json::value) {
     match (v) {
-      case null { out.add("null"); }
-      case boolean(b) {
-        if (b) out.add("true");
-        else out.add("false");
+      case null {
+        out.add("null");
       }
-      case number(n) { out.add(number_text(n)); }
-      case text(s) { write_text(out, s); }
+      case boolean(b) {
+        if (b)
+          out.add("true");
+        else
+          out.add("false");
+      }
+      case number(n) {
+        out.add(number_text(n));
+      }
+      case text(s) {
+        write_text(out, s);
+      }
       case array(xs) {
         out.push(91);
         local first = true;
         for (x in xs) {
-          if (!first) out.push(44);
+          if (!first)
+            out.push(44);
           first = false;
           write(out, x);
         }
@@ -417,7 +480,8 @@ interface json_internal {
         out.push(123);
         local first = true;
         for (f in fields) {
-          if (!first) out.push(44);
+          if (!first)
+            out.push(44);
           first = false;
           local (key, x) = f;
           write_text(out, key);
@@ -432,13 +496,20 @@ interface json_internal {
   func write_text(out: borrow<internal::buffer>, s: string) {
     out.push(34);
     for (c in string.bytes(s)) {
-      if (c == 34) out.add("\\\"");
-      else if (c == 92) out.add("\\\\");
-      else if (c == 10) out.add("\\n");
-      else if (c == 13) out.add("\\r");
-      else if (c == 9) out.add("\\t");
-      else if (c == 8) out.add("\\b");
-      else if (c == 12) out.add("\\f");
+      if (c == 34)
+        out.add("\\\"");
+      else if (c == 92)
+        out.add("\\\\");
+      else if (c == 10)
+        out.add("\\n");
+      else if (c == 13)
+        out.add("\\r");
+      else if (c == 9)
+        out.add("\\t");
+      else if (c == 8)
+        out.add("\\b");
+      else if (c == 12)
+        out.add("\\f");
       else if (c < 32) {
         out.add("\\u00");
         out.push(hex_digit(c / 16));
@@ -450,7 +521,8 @@ interface json_internal {
   }
 
   func hex_digit(d: u8) -> u8 {
-    if (d < 10) return 48 + d;
+    if (d < 10)
+      return 48 + d;
     return 87 + d;
   }
 
@@ -459,15 +531,18 @@ interface json_internal {
   /// digits that read back as the same number.
   func number_text(n: f64) -> string {
     // NaN and the infinities: `n - n` is NaN.
-    if (n - n != 0.0) return "null";
+    if (n - n != 0.0)
+      return "null";
     local sign = "";
     local a = n;
     if (n < 0.0) {
       sign = "-";
       a = -n;
     }
-    if (a == 0.0) return "0";
-    if (a <= 9007199254740992.0 && f64(u64(a)) == a) return sign + u64.to_string(u64(a));
+    if (a == 0.0)
+      return "0";
+    if (a <= 9007199254740992.0 && f64(u64(a)) == a)
+      return sign + u64.to_string(u64(a));
     // a = digits × 10^(e - 16), with 17 digits.
     local e: s32 = 0;
     local scaled = a;
@@ -488,18 +563,21 @@ interface json_internal {
         digits = digits / 10;
         e = e + 1;
       }
-      if (p == 17 || scale(f64(digits), e - p + 1) == a) break;
+      if (p == 17 || scale(f64(digits), e - p + 1) == a)
+        break;
       p = p + 1;
     }
     local d = u64.to_string(digits);
     // Without the zeros at the end.
     local b = string.bytes(d);
     local len = list.len(b);
-    while (len > 1 && b[len - 1] == 48) len = len - 1;
+    while (len > 1 && b[len - 1] == 48)
+      len = len - 1;
     local kept = internal::cut(b, 0, len);
     if (e >= 0 && e < 17) {
       local whole = u32(e) + 1;
-      if (len <= whole) return sign + kept + internal::cut(string.bytes("0000000000000000"), 0, whole - len);
+      if (len <= whole)
+        return sign + kept + internal::cut(string.bytes("0000000000000000"), 0, whole - len);
       return sign + internal::cut(b, 0, whole) + "." + internal::cut(b, whole, len);
     }
     if (e < 0 && e >= -6) {
@@ -507,7 +585,8 @@ interface json_internal {
       return sign + "0." + internal::cut(string.bytes("000000"), 0, zeros) + kept;
     }
     local mant = internal::cut(b, 0, 1);
-    if (len > 1) mant = mant + "." + internal::cut(b, 1, len);
+    if (len > 1)
+      mant = mant + "." + internal::cut(b, 1, len);
     return sign + mant + "e" + s32.to_string(e);
   }
 }

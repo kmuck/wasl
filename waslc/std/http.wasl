@@ -25,13 +25,16 @@ interface http {
   /// Whether the method of the request is `m` and its path matches `pattern`, where `*`
   /// stands for any one segment: `"/products/*"` matches `/products/2`.
   func on(request: borrow<types::request>, m: method, pattern: string) -> bool {
-    if (request.get_method() != m) return false;
+    if (request.get_method() != m)
+      return false;
     local have = internal::segments(path(request));
     local want = internal::segments(pattern);
-    if (list.len(have) != list.len(want)) return false;
+    if (list.len(have) != list.len(want))
+      return false;
     local i: u32 = 0;
     while (i < list.len(want)) {
-      if (want[i] != "*" && want[i] != internal::decode(have[i], false)) return false;
+      if (want[i] != "*" && want[i] != internal::decode(have[i], false))
+        return false;
       i = i + 1;
     }
     return true;
@@ -50,14 +53,22 @@ interface http {
         match (text::find(p, "?")) {
           case some(i) {
             match (text::slice(p, 0, i)) {
-              case some(s) { return s; }
-              case none { return p; }
+              case some(s) {
+                return s;
+              }
+              case none {
+                return p;
+              }
             }
           }
-          case none { return p; }
+          case none {
+            return p;
+          }
         }
       }
-      case none { return "/"; }
+      case none {
+        return "/";
+      }
     }
   }
 
@@ -65,7 +76,8 @@ interface http {
   func header(request: borrow<types::request>, name: string) -> option<string> {
     local headers = request.get_headers();
     local values = headers.get(text::lower(name));
-    if (list.len(values) == 0) return option.none;
+    if (list.len(values) == 0)
+      return option.none;
     return string.from_bytes(values[0]);
   }
 
@@ -73,13 +85,21 @@ interface http {
   func query_param(request: borrow<types::request>, name: string) -> option<string> {
     local full = "";
     match (request.get_path_with_query()) {
-      case some(p) { full = p; }
-      case none { return option.none; }
+      case some(p) {
+        full = p;
+      }
+      case none {
+        return option.none;
+      }
     }
     local start: u32 = 0;
     match (text::find(full, "?")) {
-      case some(i) { start = i + 1; }
-      case none { return option.none; }
+      case some(i) {
+        start = i + 1;
+      }
+      case none {
+        return option.none;
+      }
     }
     match (text::slice(full, start, string.len(full))) {
       case some(query) {
@@ -89,26 +109,33 @@ interface http {
               local key = text::slice(pair, 0, eq);
               if (key == option.some(name)) {
                 match (text::slice(pair, eq + 1, string.len(pair))) {
-                  case some(v) { return option.some(internal::decode(v, true)); }
-                  case none { return option.none; }
+                  case some(v) {
+                    return option.some(internal::decode(v, true));
+                  }
+                  case none {
+                    return option.none;
+                  }
                 }
               }
             }
             case none {
-              if (pair == name) return option.some("");
+              if (pair == name)
+                return option.some("");
             }
           }
         }
         return option.none;
       }
-      case none { return option.none; }
+      case none {
+        return option.none;
+      }
     }
   }
 
   /// Reads the whole body, up to 10 MiB, as UTF-8 text. Takes the request.
   async func text(request: types::request) -> result<string, string> {
     local (done: future<result<_, types::error_code>>,
-           done_tx: future_writer<result<_, types::error_code>>) = future.new();
+      done_tx: future_writer<result<_, types::error_code>>) = future.new();
     local (contents: stream<u8>, _) = types::request::consume_body(request, done);
     local buf: list<mut u8> = list.filled(1024, 0);
     local n: u32 = 0;
@@ -129,8 +156,12 @@ interface http {
     }
     future.write(done_tx, result.ok);
     match (string.from_bytes(internal::prefix(buf, n))) {
-      case some(s) { return result.ok(s); }
-      case none { return result.err("the body is not UTF-8"); }
+      case some(s) {
+        return result.ok(s);
+      }
+      case none {
+        return result.err("the body is not UTF-8");
+      }
     }
   }
 
@@ -147,12 +178,13 @@ interface http {
   /// The response of `wasi:http` for `a`, and the body that `write` fills after
   /// `task.return`. A status outside 100 to 599 traps.
   func response(a: answer) -> tuple<types::response, body> {
-    if (a.status < 100 || a.status > 599) internal::trap();
+    if (a.status < 100 || a.status > 599)
+      internal::trap();
     local headers = types::fields();
     headers.append("content-type", string.bytes(a.content_type));
     local (contents: stream<u8>, contents_tx: stream_writer<u8>) = stream.new();
     local (trailers: future<result<option<types::trailers>, types::error_code>>,
-           trailers_tx: future_writer<result<option<types::trailers>, types::error_code>>) =
+      trailers_tx: future_writer<result<option<types::trailers>, types::error_code>>) =
       future.new();
     local (response: types::response, _) =
       types::response::new(headers, option.some(contents), trailers);

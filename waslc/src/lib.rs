@@ -16,6 +16,7 @@ pub mod codegen;
 pub mod component;
 pub mod deps;
 pub mod diag;
+pub mod fmt;
 pub mod hir;
 pub mod lexer;
 pub mod package;

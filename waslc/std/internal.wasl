@@ -6,10 +6,12 @@
 interface internal {
   /// Whether the bytes of `part` are in `b` at position `i`.
   func bytes_at(b: list<u8>, i: u32, part: list<u8>) -> bool {
-    if (i + list.len(part) > list.len(b)) return false;
+    if (i + list.len(part) > list.len(b))
+      return false;
     local k: u32 = 0;
     while (k < list.len(part)) {
-      if (b[i + k] != part[k]) return false;
+      if (b[i + k] != part[k])
+        return false;
       k = k + 1;
     }
     return true;
@@ -30,8 +32,12 @@ interface internal {
   /// characters.
   func cut(b: list<u8>, start: u32, end: u32) -> string {
     match (string.from_bytes(copy(b, start, end))) {
-      case some(s) { return s; }
-      case none { return ""; }
+      case some(s) {
+        return s;
+      }
+      case none {
+        return "";
+      }
     }
   }
 
@@ -45,12 +51,17 @@ interface internal {
     local b = list.copy(string.bytes(s));
     local i: u32 = 0;
     while (i < list.len(b)) {
-      if (b[i] >= low && b[i] <= high) b[i] = u8.wrapping_add(b[i], delta);
+      if (b[i] >= low && b[i] <= high)
+        b[i] = u8.wrapping_add(b[i], delta);
       i = i + 1;
     }
     match (string.from_bytes(list.freeze(b))) {
-      case some(out) { return out; }
-      case none { return s; }
+      case some(out) {
+        return out;
+      }
+      case none {
+        return s;
+      }
     }
   }
 
@@ -59,7 +70,8 @@ interface internal {
     local out = buf;
     if (n + list.len(more) > list.len(buf)) {
       local size = list.len(buf) * 2;
-      while (size < n + list.len(more)) size = size * 2;
+      while (size < n + list.len(more))
+        size = size * 2;
       out = list.filled(size, 0);
       local i: u32 = 0;
       while (i < n) {
@@ -91,7 +103,8 @@ interface internal {
     local parts = text::split(path, "/");
     local count: u32 = 0;
     for (s in parts) {
-      if (s != "") count = count + 1;
+      if (s != "")
+        count = count + 1;
     }
     local out: list<mut string> = list.filled(count, "");
     local k: u32 = 0;
@@ -117,23 +130,32 @@ interface internal {
         out[n] = hex(b[i + 1]) * 16 + hex(b[i + 2]);
         i = i + 3;
       } else {
-        if (plus && c == 43) out[n] = 32;
-        else out[n] = c;
+        if (plus && c == 43)
+          out[n] = 32;
+        else
+          out[n] = c;
         i = i + 1;
       }
       n = n + 1;
     }
     match (string.from_bytes(prefix(out, n))) {
-      case some(d) { return d; }
-      case none { return s; }
+      case some(d) {
+        return d;
+      }
+      case none {
+        return s;
+      }
     }
   }
 
   /// The value of a hexadecimal digit, or 16.
   func hex(c: u8) -> u8 {
-    if (c >= 48 && c <= 57) return c - 48;
-    if (c >= 65 && c <= 70) return c - 55;
-    if (c >= 97 && c <= 102) return c - 87;
+    if (c >= 48 && c <= 57)
+      return c - 48;
+    if (c >= 65 && c <= 70)
+      return c - 55;
+    if (c >= 97 && c <= 102)
+      return c - 87;
     return 16;
   }
 
@@ -153,8 +175,10 @@ interface internal {
     }
 
     func push(c: u8) {
-      if (self.len == list.len(self.data)) self.data = append(self.data, self.len, [c]);
-      else self.data[self.len] = c;
+      if (self.len == list.len(self.data))
+        self.data = append(self.data, self.len, [c]);
+      else
+        self.data[self.len] = c;
       self.len = self.len + 1;
     }
 
@@ -166,7 +190,8 @@ interface internal {
 
     /// Adds the UTF-8 bytes of the code point `u`.
     func push_code_point(u: u32) {
-      if (u < 128) self.push(u8(u));
+      if (u < 128)
+        self.push(u8(u));
       else if (u < 2048) {
         self.push(u8(192 + u / 64));
         self.push(u8(128 + u % 64));
@@ -190,8 +215,12 @@ interface internal {
     /// The bytes as text, which is UTF-8.
     func text() -> string {
       match (self.finish()) {
-        case some(s) { return s; }
-        case none { return ""; }
+        case some(s) {
+          return s;
+        }
+        case none {
+          return "";
+        }
       }
     }
   }

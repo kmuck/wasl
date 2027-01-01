@@ -9,7 +9,8 @@ interface text {
   func split(s: string, separator: string) -> list<string> {
     local b = string.bytes(s);
     local sep = string.bytes(separator);
-    if (list.len(sep) == 0) return [s];
+    if (list.len(sep) == 0)
+      return [s];
     local count: u32 = 1;
     local i: u32 = 0;
     while (i + list.len(sep) <= list.len(b)) {
@@ -41,7 +42,8 @@ interface text {
     local out = "";
     local first = true;
     for (p in parts) {
-      if (!first) out = out + separator;
+      if (!first)
+        out = out + separator;
       out = out + p;
       first = false;
     }
@@ -53,7 +55,8 @@ interface text {
   func lines(s: string) -> list<string> {
     local parts = split(s, "\n");
     local n = list.len(parts);
-    if (n > 0 && parts[n - 1] == "") n = n - 1;
+    if (n > 0 && parts[n - 1] == "")
+      n = n - 1;
     local out: list<mut string> = list.filled(n, "");
     local i: u32 = 0;
     while (i < n) {
@@ -74,8 +77,10 @@ interface text {
     local b = string.bytes(s);
     local start: u32 = 0;
     local end = list.len(b);
-    while (start < end && internal::is_space(b[start])) start = start + 1;
-    while (end > start && internal::is_space(b[end - 1])) end = end - 1;
+    while (start < end && internal::is_space(b[start]))
+      start = start + 1;
+    while (end > start && internal::is_space(b[end - 1]))
+      end = end - 1;
     return internal::cut(b, start, end);
   }
 
@@ -88,7 +93,8 @@ interface text {
   func ends_with(s: string, suffix: string) -> bool {
     local b = string.bytes(s);
     local x = string.bytes(suffix);
-    if (list.len(x) > list.len(b)) return false;
+    if (list.len(x) > list.len(b))
+      return false;
     return internal::bytes_at(b, list.len(b) - list.len(x), x);
   }
 
@@ -103,7 +109,8 @@ interface text {
     local p = string.bytes(part);
     local i: u32 = 0;
     while (i + list.len(p) <= list.len(b)) {
-      if (internal::bytes_at(b, i, p)) return option.some(i);
+      if (internal::bytes_at(b, i, p))
+        return option.some(i);
       i = i + 1;
     }
     return option.none;
@@ -114,7 +121,8 @@ interface text {
   func replace(s: string, from: string, to: string) -> string {
     local b = string.bytes(s);
     local f = string.bytes(from);
-    if (list.len(f) == 0) return s;
+    if (list.len(f) == 0)
+      return s;
     local out = "";
     local start: u32 = 0;
     local i: u32 = 0;
@@ -133,7 +141,8 @@ interface text {
   /// `end` is past the end, or a bound cuts a character in two.
   func slice(s: string, start: u32, end: u32) -> option<string> {
     local b = string.bytes(s);
-    if (start > end || end > list.len(b)) return option.none;
+    if (start > end || end > list.len(b))
+      return option.none;
     return string.from_bytes(internal::copy(b, start, end));
   }
 

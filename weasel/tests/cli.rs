@@ -202,6 +202,53 @@ fn worlds() {
 
     ok(dir, &["clean"]);
     assert!(!dir.join("build").exists());
+
+    // `--all` builds every world, in declaration order, and takes no world.
+    let run = weasel(dir, &["build", "--all"]);
+    assert!(run.success, "{}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        "Built `build/app.wasm`\nBuilt `build/other.wasm`\n"
+    );
+    assert_eq!(weasel(dir, &["build", "app", "--all"]).code, Some(2));
+}
+
+#[test]
+fn fmt() {
+    let messy = "interface math {\nfunc add(a:s32,b:s32)->s32{return a+b;}\n}\n";
+    let tidy = "interface math {\n  func add(a: s32, b: s32) -> s32 {\n    return a + b;\n  }\n}\n";
+    let dir = project(&[
+        ("src/math.wasl", messy),
+        (
+            "src/ok.wasl",
+            "interface ok {\n  func one() -> u8 {\n    return 1;\n  }\n}\n",
+        ),
+        (
+            "tests/math_test.wasl",
+            "interface math_test {\nfunc t() -> result<_, string> { return result.ok; }\n}\n",
+        ),
+    ]);
+    let dir = dir.path();
+    // `--check` writes nothing, lists the files to change and fails.
+    let run = weasel(dir, &["fmt", "--check"]);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(run.stdout, "src/math.wasl\ntests/math_test.wasl\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("src/math.wasl")).unwrap(),
+        messy
+    );
+    // `fmt` rewrites them, after which `--check` passes.
+    ok(dir, &["fmt"]);
+    assert_eq!(fs::read_to_string(dir.join("src/math.wasl")).unwrap(), tidy);
+    ok(dir, &["fmt", "--check"]);
+    // A file with a syntax error is reported and left as it is.
+    fs::write(dir.join("src/bad.wasl"), "interface bad { func f( }").unwrap();
+    let err = fails(dir, &["fmt"]);
+    assert!(err.contains("src/bad.wasl:1:"), "{err}");
+    assert_eq!(
+        fs::read_to_string(dir.join("src/bad.wasl")).unwrap(),
+        "interface bad { func f( }"
+    );
 }
 
 #[test]

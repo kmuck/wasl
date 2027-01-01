@@ -182,17 +182,15 @@ FAIL  shop_test::rejects_zero: trapped: integer divide by zero
 
 ### `weasel fmt [--check]`
 
-*Specified, not available yet.*
+Rewrites every source and test file in the one layout of WaSL. There is no option and no configuration file: one layout for every project, as `gofmt` does. The formatter works on the tokens of each file and keeps its line structure: it sets the spaces, the indentation and the line breaks listed below, and keeps the others.
 
-Rewrites every source and test file in the one layout of WaSL. There is no option and no configuration file: one layout for every project, as `gofmt` does.
-
-- **Indentation** of two spaces per level; one statement per line; `{` at the end of the line that opens it, `}` alone on its line.
+- **Indentation** of two spaces per level; one statement per line; `{` at the end of the line that opens it, `}` alone on its line, except `} else` and an empty block `{ }`. The items of a `record`, `enum`, `variant` or `flags` go one per line.
 - A **body without braces** (§ 5.3) goes on the next line, indented one level, as in the example of § 5.3.
 - One space around binary operators and `=`, after `,` and `:`, none inside parentheses and brackets; `if (`, `while (`, `for (`, `match (` with a space.
 - At most one blank line in a row; one blank line between the declarations of an interface is kept when it was written.
 - The `use` items are sorted, one per line, followed by one blank line.
-- A literal, a call or a signature that would pass 100 columns is split, one element per line, with a trailing comma.
-- Comments stay where they are, attached to the line that follows them.
+- Other line breaks are kept: `fmt` never joins two lines and never splits a long one. A line inside an open `(`, `[`, `<` or literal `{` is indented one level more than the line that opened it, and a closing bracket that starts a line goes back to that line's level. A statement continued on the next line is indented one level more.
+- Comments stay where they are: a comment at the end of a line stays there, a comment on its own line is indented like the line that follows it.
 
 `weasel fmt --check` writes nothing: it prints the path of every file that `fmt` would change, on standard output, and exits with `1` if there is one. A file with a syntax error is reported (§ 11.1) and left as it is.
 
@@ -251,7 +249,7 @@ The following commands are planned ([ROADMAP.md](../../ROADMAP.md)):
 |---|---|
 | `weasel publish` | publish a component or a WIT package with wasm-pkg-tools, once the specification is stable |
 
-`weasel run` and `weasel serve`, planned in 0.3, are available in 0.4 (§ 14.2). Like `build`, they always take the world explicitly. `weasel test` is available in 0.5; `weasel build --all` and `weasel fmt` are specified for 0.5 (§ 14.2).
+`weasel run` and `weasel serve`, planned in 0.3, are available in 0.4 (§ 14.2). Like `build`, they always take the world explicitly. `weasel test`, `weasel build --all` and `weasel fmt` are available in 0.5 (§ 14.2).
 
 ## 14.5 Values in `weasel call`
 

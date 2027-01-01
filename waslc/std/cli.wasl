@@ -2,9 +2,9 @@
 // of `wasi:cli/run`, over `wasi:cli` 0.3.
 
 use wasi:cli/environment;
+use wasi:cli/stderr;
 use wasi:cli/stdin;
 use wasi:cli/stdout;
-use wasi:cli/stderr;
 use wasi:cli/types;
 
 /// Helpers for a command (§ 17.5). A world that uses one imports the interfaces of
@@ -19,7 +19,8 @@ interface cli {
   func env(name: string) -> option<string> {
     for (pair in environment::get_environment()) {
       local (key, value) = pair;
-      if (key == name) return option.some(value);
+      if (key == name)
+        return option.some(value);
     }
     return option.none;
   }
@@ -67,8 +68,12 @@ interface cli {
       }
     }
     match (string.from_bytes(internal::prefix(buf, n))) {
-      case some(s) { return result.ok(s); }
-      case none { return result.err("the standard input is not UTF-8"); }
+      case some(s) {
+        return result.ok(s);
+      }
+      case none {
+        return result.err("the standard input is not UTF-8");
+      }
     }
   }
 
