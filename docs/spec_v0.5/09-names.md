@@ -141,7 +141,7 @@ An unknown first name is E0300 (§ 9.1); a path that names a type that is not an
 
 A handle (§ 7.12) designates a resource that belongs to another component. The Component Model requires each handle to be given back to its owner, with `resource.drop`, exactly once; a handle that is never given back keeps the resource alive in the other component until the instance ends. WaSL gives handles back automatically, with rules that are checked locally, statement by statement.
 
-**One owner.** At any time, a handle is owned by one place: a local (including a parameter of type `T` and a match binding), or a temporary (§ 7.12). Records, lists, globals and fields cannot hold handles, and a local cannot hold an `option`, a `result`, a variant or a tuple that holds one (E0220), so these places are all there is.
+**One owner.** At any time, a handle is owned by one place: a local (including a parameter of type `T` and a match binding), a field of a resource that holds handles, or a temporary (§ 7.12). Records, lists, globals and the fields of records cannot hold handles, and a local cannot hold an `option`, a `result`, a variant or a tuple that holds one (E0220), so these places are all there is.
 
 **Moves.** Using a local `x` of a handle type as a value **moves** the handle out of it:
 
@@ -175,6 +175,8 @@ func checkout(items: list<item>) -> result<receipt, carts::cart_error> {
   return result.ok(receipt { items: c.count(), total: c.total() });   // releases `c`
 }
 ```
+
+**Resources that hold handles.** A resource of the package whose fields hold handles is a handle type (§ 7.12): its locals follow the rules above, and its release releases the handles of its fields. Each handle field is a place of its own, from which a handle is borrowed or moved like from a local; a move leaves `0` in the field.
 
 **Streams and futures.** Their ends follow the same rules (§ 7.13): releasing a `stream_writer<T>` closes its stream, releasing a readable end tells the writer that nobody reads any more, and releasing a `future_writer<T>` that has not written its value traps (§ 10.7).
 

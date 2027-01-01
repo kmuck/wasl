@@ -55,7 +55,6 @@ version = "0.1.0"
 
 - `weasel build <world>` writes the component of the world `<world>` to `build/<world>.wasm`, where `<world>` is the WaSL name of the world (`build/calculator.wasm`). `weasel build --all` builds every world.
 - Each world is built separately (§ 2.3): a project with three worlds produces three files, with three builds.
-- A world that includes `wasl:std/service` or `wasl:std/command` (§ 17.1) is built like the others, in one component: the file is a WASI 0.3 HTTP service or command, ready for wasmtime.
 - `build/` only contains generated files; `weasel clean` removes it.
 - A component is a standard WebAssembly component: it can be inspected with `wasm-tools`, run with wasmtime and composed with other components.
 
@@ -94,8 +93,8 @@ version = "0.1.0"
 
 - a file names them with `use wasl:std/<interface>;` (§ 6.6);
 - the code of the functions that a world reaches is compiled into its component, as for the interfaces of the package (§ 2.3), and only that code;
-- the interfaces of WASI that this code calls are imported by the component without being written in the world, at the version that the standard library uses: they are part of the library, as a call to `libc` is part of a C program. `weasel wit` shows them (§ 14.2). The packages of WASI that the standard library needs are resolved with it and need no entry in `[dependencies]`;
-- a world can include `wasl:std/service` or `wasl:std/command`, the worlds of the library, and write the functions without body that they call (§ 2.4.3); the interfaces of the library are never exported (E0218);
+- this code calls WASI like the code of the package: a world that reaches a function of the library that calls an interface of WASI imports that interface (E0221), and its package is a dependency of the project (E0215). `wasl:std/http` needs `"wasi:http"` and `wasl:std/cli` needs `"wasi:cli"`, at a version `0.3.x`; a project that uses neither needs no dependency. `weasel init --template http|cli` declares them (§ 14.2);
+- the interfaces of the library are never imported or exported by a world (E0218): a world exports the interfaces of WASI itself, with the helpers of the library (§ 17.1);
 - its errors are bugs of the library: the package is analyzed with the library as if it were part of it, and an error located in the library is reported with the path `wasl:std/<file>`.
 
 Libraries other than `wasl:std`, written by users, come later ([ROADMAP.md](../../ROADMAP.md)): they will follow the same rules, declared in `[dependencies]`: nothing in the language is reserved to `wasl:std`.

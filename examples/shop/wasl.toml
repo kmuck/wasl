@@ -2,3 +2,7 @@
 namespace = "example"
 name = "shop"
 version = "0.1.0"
+
+[dependencies]
+"wasi:cli" = "0.3.0"
+"wasi:http" = "0.3.0"

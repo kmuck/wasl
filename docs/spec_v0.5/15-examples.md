@@ -1156,13 +1156,17 @@ examples/shop/
     └── shop_test.wasl  // totals, errors, JSON
 ```
 
-`examples/shop/wasl.toml` has no dependency: the standard library needs none (§ 3.5).
+`examples/shop/wasl.toml` declares the two packages of WASI that the services, the command and the standard library use (§ 3.5):
 
 ```toml
 [package]
 namespace = "example"
 name = "shop"
 version = "0.1.0"
+
+[dependencies]
+"wasi:cli" = "0.3.0"
+"wasi:http" = "0.3.0"
 ```
 
 `examples/shop/src/shop.wasl`, the logic, compiled into each of the three components:
@@ -1345,26 +1349,36 @@ interface shop {
 `examples/shop/src/catalog.wasl`:
 
 ```wasl
+use wasi:http/types;
 use wasl:std/http;
 use wasl:std/json;
 
 /// The catalog service: `GET /products` and `GET /products/{id}`.
 /// Run it with `weasel serve catalog`, then `curl http://127.0.0.1:8080/products/2`.
 world catalog {
-  include wasl:std/service {
-    async func handle(request: request) -> response {
-      if (on(request, method::get, "/products"))
-        return reply(200, "application/json", json::stringify(shop::products_json()));
-      if (on(request, method::get, "/products/*"))
-        return catalog_api::product(segment(request, 1));
-      return not_found();
+  import wasi:http/types;
+
+  export wasi:http/handler {
+    async func handle(request: types::request) -> result<types::response, types::error_code> {
+      local answer = catalog_api::route(request);
+      local (response, body) = http::response(answer);
+      task.return(result.ok(response));
+      http::write(body, answer.body);
     }
   }
 }
 
 interface catalog_api {
 
-  func product(id: string) -> http::response {
+  func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::get, "/products"))
+      return http::reply(200, "application/json", json::stringify(shop::products_json()));
+    if (http::on(request, http::method::get, "/products/*"))
+      return product(http::segment(request, 1));
+    return http::not_found();
+  }
+
+  func product(id: string) -> http::answer {
     match (find(id)) {
       case some(p) {
         return http::reply(200, "application/json", json::stringify(shop::product_json(p)));
@@ -1385,25 +1399,44 @@ interface catalog_api {
 `examples/shop/src/orders.wasl`:
 
 ```wasl
+use wasi:http/types;
 use wasl:std/http;
 
 /// The orders service: `POST /orders` with an order in JSON answers its total.
 /// Run it with `weasel serve orders`, then
 /// `curl -d '{"customer": "ada", "lines": [{"product_id": 1, "quantity": 3}]}' http://127.0.0.1:8080/orders`.
 world orders {
-  include wasl:std/service {
-    async func handle(request: request) -> response {
-      if (on(request, method::post, "/orders"))
-        return checkout::quote(request);
-      return not_found();
+  import wasi:http/types;
+
+  export wasi:http/handler {
+    async func handle(request: types::request) -> result<types::response, types::error_code> {
+      local answer = checkout::route(request);
+      local (response, body) = http::response(answer);
+      task.return(result.ok(response));
+      http::write(body, answer.body);
     }
   }
 }
 
 interface checkout {
 
-  func quote(request: http::request) -> http::response {
-    match (read_order(request)) {
+  async func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::post, "/orders")) {
+      match (http::text(request)) {
+        case ok(body) {
+          return quote(body);
+        }
+        case err(message) {
+          return http::reply(400, "text/plain", message + "\n");
+        }
+      }
+    }
+    return http::not_found();
+  }
+
+  /// The answer to an order written in JSON: its total, or why it is invalid.
+  func quote(body: string) -> http::answer {
+    match (shop::order_from_json(body)) {
       case ok(order) {
         match (shop::total(order)) {
           case ok(cents) {
@@ -1420,48 +1453,60 @@ interface checkout {
     }
   }
 
-  func read_order(request: http::request) -> result<shop::order, string> {
-    match (http::body_text(request)) {
-      case some(body) {
-        return shop::order_from_json(body);
-      }
-      case none {
-        return result.err("the body is not UTF-8");
-      }
-    }
-  }
-
 }
 ```
 
 `examples/shop/src/shopctl.wasl`:
 
 ```wasl
+use wasi:cli/types;
 use wasl:std/cli;
 
 /// Reads an order in JSON on the standard input and prints its total:
 /// `echo '{"customer": "ada", "lines": [{"product_id": 1, "quantity": 3}]}' | weasel run shopctl`.
 world shopctl {
-  include wasl:std/command {
-    async func run() -> result<_, string> {
-      local order = shop::order_from_json(read_all()?)?;
-      match (shop::total(order)) {
-        case ok(cents) {
-          print(order.customer + ": " + shop::format_cents(cents) + "\n");
+  import wasi:cli/types;
+  import wasi:cli/stdin;
+  import wasi:cli/stdout;
+  import wasi:cli/stderr;
+
+  export wasi:cli/run {
+    async func run() -> result {
+      match (shopctl_main::main()) {
+        case ok {
           return result.ok;
         }
-        case err(e) {
-          return result.err(shop::describe(e));
+        case err(message) {
+          return cli::fail(message);
         }
       }
     }
   }
+}
+
+interface shopctl_main {
+
+  async func main() -> result<_, string> {
+    local order = shop::order_from_json(cli::read_all()?)?;
+    match (shop::total(order)) {
+      case ok(cents) {
+        cli::print(order.customer + ": " + shop::format_cents(cents) + "\n");
+        return result.ok;
+      }
+      case err(e) {
+        return result.err(shop::describe(e));
+      }
+    }
+  }
+
 }
 ```
 
 `examples/shop/tests/shop_test.wasl`:
 
 ```wasl
+use wasl:std/http;
+
 interface shop_test {
 
   func total_of_two_lines() -> result<_, string> {
@@ -1528,6 +1573,20 @@ interface shop_test {
     return result.ok;
   }
 
+  func quote_of_an_order() -> result<_, string> {
+    local answer = checkout::quote("{\"customer\": \"ada\", \"lines\": [{\"product_id\": 1, \"quantity\": 3}]}");
+    if (answer != http::reply(200, "application/json", "{\"total\":450}\n"))
+      return result.err("unexpected answer: " + answer.body);
+    return result.ok;
+  }
+
+  func quote_of_an_empty_order() -> result<_, string> {
+    local answer = checkout::quote("{\"customer\": \"ada\", \"lines\": []}");
+    if (answer.status != 422)
+      return result.err("expected 422, got " + u16.to_string(answer.status));
+    return result.ok;
+  }
+
 }
 ```
 
@@ -1536,7 +1595,7 @@ The continuous integration runs, in `examples/shop`:
 ```sh
 weasel fmt --check
 weasel build --all          # build/catalog.wasm, build/orders.wasm, build/shopctl.wasm
-weasel test                 # 6 passed
+weasel test                 # 8 passed
 
 weasel serve catalog --addr 127.0.0.1:8081 &
 curl -s http://127.0.0.1:8081/products/2
@@ -1555,8 +1614,8 @@ echo '{"customer": "ada", "lines": [{"product_id": 3, "quantity": 2}]}' | weasel
 What the program shows:
 
 - **One logic, three components.** `shop` is exported by no world: each component compiles the part it reaches (§ 2.3). `json::value` appears in its signatures, which is possible because it never reaches a WIT (§ 7.11).
-- **Entry points without WASI.** The three worlds include `wasl:std/service` or `wasl:std/command`, and write only `handle` or `run`; each built file is one component, a WASI 0.3 service or command (§ 17.1).
-- **The routes are `if`s.** `handle` tests the method and the path with `on`, reads a segment with `segment`, and only chooses a function; the work is in `catalog_api` and `checkout`, which tests could call. A route that needs a helper puts it in an interface, since the `include` block only holds the functions without body (§ 2.4.3).
+- **The entry points of WASI, written directly.** The services export `wasi:http/handler` and the command `wasi:cli/run`, with the signatures of WASI; the standard library only gives helpers. Every `handle` has the same four lines, and the world imports what its component uses, the standard library included (§ 17.1).
+- **The routes are `if`s in an ordinary function.** `route` tests the method and the path with `http::on`, reads a segment with `http::segment` or the body with `http::text`, and returns an `http::answer`, a plain record. A test calls `checkout::quote` and compares its answer with `==`, without a server (§ 3.6).
 - **What stays verbose.** Converting JSON to a record takes a helper per JSON type, to turn an `option` into a `result` with a message, and building a list from another one takes a `list<mut T>` and an index. These are the places where function values, a growable list, or code generated from records would help (§ 16).
 
 ## 15.11 Invalid programs of 0.5
@@ -1581,10 +1640,10 @@ Each line is written in `examples/shop` (§ 15.10), unless it says otherwise.
 | `use wasl:std/nope;` | E0215: `wasl:std` has no interface `nope` |
 | `use wasl:std/http;` with an `interface http` in the package | E0217: `http` already names `wasl:std/http`; write `use wasl:std/http as std_http;` |
 | `type cents = cents;` | E0225: an alias cannot name itself |
-| `func quote(request: http::request) -> http::response;` in `checkout` | E0224: a function of the package needs a body |
-| `async func handle(request: request) -> response { … }` and `func reply(…) { … }` in `include wasl:std/service` | E0218: the block only writes `handle`; `reply` belongs to the library |
-| `include wasl:std/service { }` | E0218: `handle` is missing |
-| `func handle(request: request) -> response { … }` in `include wasl:std/service` | E0218: `handle` is an `async func` |
+| `func handle(request: types::request) -> result<types::response, types::error_code> { … }` in `export wasi:http/handler` | E0218: `handle` is an `async func` in WASI 0.3 |
+| `export wasl:std/http;` in `world catalog` | E0218: the interfaces of the standard library are never exported |
+| world `shopctl` without `import wasi:cli/stdout;` | E0221: `cli::print` calls `wasi:cli/stdout`; add `import wasi:cli/stdout;` |
+| `record pending { body: http::body }` | E0220: a record cannot hold a resource that holds handles |
 | `if (order == other)` with a type that has a `mut` field | E0403: a value that can change has no equality |
 | `func show(c: shop::cents) { cli::print(…); }` | E0416: `print` is async, and `show` is not |
 | `world helpers { }` in `tests/shop_test.wasl` | E0226: a test file only declares interfaces |

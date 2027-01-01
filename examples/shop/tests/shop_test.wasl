@@ -1,3 +1,5 @@
+use wasl:std/http;
+
 interface shop_test {
 
   func total_of_two_lines() -> result<_, string> {
@@ -61,6 +63,20 @@ interface shop_test {
       return result.err("expected 12.05, got " + shop::format_cents(1205));
     if (shop::format_cents(90) != "0.90")
       return result.err("expected 0.90, got " + shop::format_cents(90));
+    return result.ok;
+  }
+
+  func quote_of_an_order() -> result<_, string> {
+    local answer = checkout::quote("{\"customer\": \"ada\", \"lines\": [{\"product_id\": 1, \"quantity\": 3}]}");
+    if (answer != http::reply(200, "application/json", "{\"total\":450}\n"))
+      return result.err("unexpected answer: " + answer.body);
+    return result.ok;
+  }
+
+  func quote_of_an_empty_order() -> result<_, string> {
+    local answer = checkout::quote("{\"customer\": \"ada\", \"lines\": []}");
+    if (answer.status != 422)
+      return result.err("expected 422, got " + u16.to_string(answer.status));
     return result.ok;
   }
 

@@ -100,65 +100,6 @@ world main {
 }
 ```
 
-### 2.4.3 Functions without body and `include`
-
-*Specified, not available yet.*
-
-A **library** is a dependency written in WaSL whose source code is compiled with the package (§ 3.5). Two things let a library write an entry point once, for every program:
-
-- an interface of the library can declare a function **without body**: its signature followed by `;`. The program writes its body;
-- the library can declare a **world**, which a world of the program **includes**. `include` is the `include` of WIT: the imports and the exports of the included world become those of the world that includes it.
-
-The standard library uses both for HTTP services and commands (chapter 17):
-
-```wasl
-// in wasl:std (chapter 17), simplified
-interface http {
-  record request { method: method, path: string, … }
-  record response { status: u16, … }
-
-  async func handle(request: request) -> response;      // without body: written by the program
-
-  func reply(status: u16, content_type: string, body: string) -> response { … }
-}
-
-world service {
-  export wasi:http/handler {
-    async func handle(req: types::request) -> result<types::response, types::error_code> {
-      local answer = http::handle(receive(req));        // calls the function of the program
-      local (response, body) = start(answer);
-      task.return(result.ok(response));
-      finish(body, answer);
-    }
-  }
-}
-```
-
-```wasl
-// in the program
-world catalog {
-  include wasl:std/service {
-    async func handle(request: request) -> response {
-      if (on(request, method::get, "/products"))
-        return reply(200, "application/json", products::all());
-      return not_found();
-    }
-  }
-}
-```
-
-Rules:
-
-- Only an interface of a library can declare a function without body. In an interface of the package, it is an error (E0224): the package would have no implementation for it.
-- `include <foreign name>;` names a world of a library (E0215). The world gets the imports and the exports of the included world, as if they were written at the place of the `include`, with the code of their export blocks, which belongs to the library. A world includes at most one world in 0.5 (E0204), and cannot export or import an interface that the included world already exports or imports (E0204, E0216).
-- The block after `include` contains exactly the functions without body that the code of the included world reaches (§ 12.1), with their signatures (E0218). When there is none, the item is written `include <foreign name>;`.
-- Inside a function of the block, the names of the interface that declares the function are written without path, as in a foreign export block (§ 2.4.2): `request`, `response`, `reply`, `on`.
-- A function without body is called by the code of the library only, like any function: `http::handle(…)`. It has no name in the package, so the package cannot call it (E0301), and a test cannot either (§ 3.6).
-- A world of a library is only a part of the worlds that include it: `weasel` never builds it alone, and the interfaces of a library cannot be exported by a world of the package (E0218).
-- In the WIT, the `include` is expanded: the world of the program is written with the imports and the exports of the included world (§ 13.1). The function without body does not appear: it is not exported.
-
-**In the binary.** One component. The export blocks of the included world are compiled into it like the export blocks of the world itself, with the functions of the library that they reach (§ 3.5), and each function of the `include` block is an internal function of the module, which the code of the library calls with a plain `call`. The values that cross are WasmGC references: nothing is copied, and no other component or instance is involved. Two worlds that include the same world each compile their own function into their own component.
-
 ## 2.5 Imports
 
 A world can also **import** interfaces: interfaces whose implementation is provided by the host (WASI interfaces such as `wasi:cli/stdout` or `wasi:filesystem/types`) or by another component.
@@ -304,19 +245,25 @@ Why this model:
 
 ## 2.9 The standard library
 
-*Specified, not available yet.*
+*Available in part* (chapter 17).
 
-The standard library is a WaSL package, `wasl:std`, shipped with `weasel` and versioned with the compiler. It sits above WASI, as the standard library of other languages sits above the system calls: a program writes `print("…")` and `reply(200, …)`, and the library speaks `wasi:cli` and `wasi:http`. Its interfaces are `text`, `json`, `http`, `cli` and `fs` (chapter 17).
+The standard library is a WaSL package, `wasl:std`, shipped with `weasel` and versioned with the compiler. It sits above WASI, as the standard library of other languages sits above the system calls, and works on the types of WASI: a program writes `cli::print("…")` and `http::reply(200, …)`, and the library speaks `wasi:cli` and `wasi:http`. Its interfaces are `text`, `json`, `http`, `cli` and `fs` (chapter 17).
 
 ```wasl
+use wasi:cli/types;
 use wasl:std/cli;
 
 world hello {
-  include wasl:std/command {
-    async func run() -> result<_, string> {
-      if (list.len(args()) < 2)
-        return result.err("usage: hello <name>");
-      print("Hello, " + args()[1] + "!\n");
+  import wasi:cli/environment;
+  import wasi:cli/types;
+  import wasi:cli/stdout;
+  import wasi:cli/stderr;
+
+  export wasi:cli/run {
+    async func run() -> result {
+      if (list.len(cli::args()) < 2)
+        return cli::fail("usage: hello <name>");
+      cli::print("Hello, " + cli::args()[1] + "!\n");
       return result.ok;
     }
   }
@@ -324,5 +271,5 @@ world hello {
 ```
 
 - **A library compiled in.** The interfaces of `wasl:std` are compiled into each component that uses them, like the interfaces of the package (§ 3.5). A program pays only for what it calls.
-- **Entry points.** The library declares two worlds, `service` and `command`, which export `wasi:http/handler` and `wasi:cli/run`, and two functions without body, `handle` in `wasl:std/http` and `run` in `wasl:std/cli` (§ 2.4.3). A world that includes `wasl:std/service` and writes `handle` is an HTTP service; one that includes `wasl:std/command` and writes `run` is a command. The code of the library is compiled into the same component and calls the function of the program: the built file is a plain WASI 0.3 service or command, in one component (§ 17.1).
-- **WASI stays available.** A program can still import WASI interfaces and export `wasi:http/handler` or `wasi:cli/run` itself, for what the library does not cover, such as streaming a body.
+- **Entry points stay WASI's.** A command exports `wasi:cli/run` and a service exports `wasi:http/handler`, with the signatures of WASI (§ 2.4.2): there is no other kind of entry point. The library gives them helpers, such as `http::on`, `http::reply` and `http::response` for a service (§ 17.1).
+- **Capabilities stay in the WIT.** The library calls WASI like the program does: the world imports what the code it reaches calls (E0221), so `weasel wit` shows everything the component can do (§ 14.2).

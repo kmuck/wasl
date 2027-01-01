@@ -61,8 +61,10 @@ Targets: `hello` for WASI 0.3, run with `weasel run` (§ 15.7), and `hello-http`
 ### 0.5: standard library, readability and tooling
 
 - Readability: locals without type, `for (x in xs)`, bodies without braces, built-in functions written `list.len(xs)`, call statements without `_ =`, structural `==`, type aliases, `///`, `use` (§ 1.10).
-- The standard library `wasl:std`, written in WaSL above WASI: `text`, `json`, `http` (with `handle`), `cli` (with `run`) and `fs`, and the worlds `service` and `command` that a program includes (chapter 17).
+- The standard library `wasl:std`, written in WaSL above WASI: `text`, `json`, and `http`, `cli` and `fs`, helpers over the types of WASI for the `wasi:http/handler` and `wasi:cli/run` that a world exports (chapter 17).
+- Resources of the package that hold handles, such as the writable ends of a response body (§ 7.12).
 - `weasel test`, `weasel fmt`, `weasel build --all`. `weasel publish` waits until the specification is stable.
+- A first benchmark: the HTTP services of `shop` against the same service in Go and Node, measuring latency, memory and density rather than raw throughput.
 
 Target: `examples/shop`, a small version of the reference use case: two HTTP services and a command sharing their types and business logic (§ 15.10).
 

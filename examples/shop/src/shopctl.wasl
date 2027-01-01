@@ -1,20 +1,41 @@
+use wasi:cli/types;
 use wasl:std/cli;
 
 /// Reads an order in JSON on the standard input and prints its total:
 /// `echo '{"customer": "ada", "lines": [{"product_id": 1, "quantity": 3}]}' | weasel run shopctl`.
 world shopctl {
-  include wasl:std/command {
-    async func run() -> result<_, string> {
-      local order = shop::order_from_json(read_all()?)?;
-      match (shop::total(order)) {
-        case ok(cents) {
-          print(order.customer + ": " + shop::format_cents(cents) + "\n");
+  import wasi:cli/types;
+  import wasi:cli/stdin;
+  import wasi:cli/stdout;
+  import wasi:cli/stderr;
+
+  export wasi:cli/run {
+    async func run() -> result {
+      match (shopctl_main::main()) {
+        case ok {
           return result.ok;
         }
-        case err(e) {
-          return result.err(shop::describe(e));
+        case err(message) {
+          return cli::fail(message);
         }
       }
     }
   }
+}
+
+interface shopctl_main {
+
+  async func main() -> result<_, string> {
+    local order = shop::order_from_json(cli::read_all()?)?;
+    match (shop::total(order)) {
+      case ok(cents) {
+        cli::print(order.customer + ": " + shop::format_cents(cents) + "\n");
+        return result.ok;
+      }
+      case err(e) {
+        return result.err(shop::describe(e));
+      }
+    }
+  }
+
 }

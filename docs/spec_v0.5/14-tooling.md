@@ -27,7 +27,7 @@ Creates a new project in a new directory `<name>` of the current directory.
 - The package is written as in WIT (§ 3.2): `weasel init acme:todo-api`, or `weasel init acme:todo-api@0.2.0`. The namespace and the name follow the rule of § 3.2; the version is a SemVer version and defaults to `0.1.0`. A package without namespace is an error: ``error: invalid package `todo-api`: expected `namespace:name`, such as `acme:shop` ``.
 - The project contains one world, named after the project with `-` replaced by `_` (`todo-api` → `todo_api`). If that name is a keyword or reserved word of WaSL (§ 4.4), the command fails.
 - The command fails if the directory `<name>` already exists.
-- `--template <template>` chooses the program the project starts with: `lib`, the default, the interface below; `cli`, a command written with the standard library, the program `hello` of § 17.5; `http`, an HTTP service written with the standard library, the program `hello_http` of § 17.4. These two need no dependency (§ 3.5). The world has the name above in every template, and a comment at the top of the file says how to run it. An unknown template is an invalid command line, which lists the three (exit code `2`, § 14.1).
+- `--template <template>` chooses the program the project starts with: `lib`, the default, the interface below; `cli`, a command that exports `wasi:cli/run` and prints with the standard library, the program `hello` of § 17.1; `http`, an HTTP service that exports `wasi:http/handler` and routes with the standard library, the program `hello_http` of § 17.1. These two declare their dependency, `"wasi:cli" = "0.3.0"` or `"wasi:http" = "0.3.0"` (§ 3.5). The world has the name above in every template, and a comment at the top of the file says how to run it. An unknown template is an invalid command line, which lists the three (exit code `2`, § 14.1).
 - The command prints on standard error how to go on: `weasel build` and `weasel call` for `lib`, `weasel run` for `cli`, `weasel serve` and `curl` for `http`.
 - Generated files (no `.gitignore` and no other file):
 
@@ -88,7 +88,7 @@ Resolves the dependencies like `build`, analyzes the whole package without gener
 
 ### `weasel wit`
 
-Prints the WIT of the package (§ 13.1) on standard output. The worlds show the imports that the standard library adds (§ 3.5), and an `include` is expanded: a world that includes `wasl:std/service` is printed with `export wasi:http/handler@0.3.0;`, which is what its component exports.
+Prints the WIT of the package (§ 13.1) on standard output. Each world shows exactly its imports and exports, those the standard library needs included, since the world writes them (§ 3.5).
 
 ### `weasel call <world> <function> [<arguments>…]`
 
@@ -130,7 +130,7 @@ Every instance of the composition is fresh for each `call`. Only the functions o
 
 ### `weasel run [--dir <dir>]… <world> [<arguments>…]`
 
-Compiles the world `<world>` in memory and runs it as a command: it calls the `run` function of its export of `wasi:cli/run`, of WASI 0.2 or 0.3, written by the world or by the world `wasl:std/command` that it includes (§ 17.1). Nothing is written to `build/`.
+Compiles the world `<world>` in memory and runs it as a command: it calls the `run` function of its export of `wasi:cli/run`, of WASI 0.2 or 0.3 (§ 17.1). Nothing is written to `build/`.
 
 - The world must export `wasi:cli/run`: ``error: world `app` does not export `wasi:cli/run`; its exports are `math` ``.
 - Every argument after the world is given to the program, unchanged, even `--help` or `--`. The program receives the name of the world as its first argument, followed by `<arguments>`, as a command receives its own name first: `weasel run args a --help` gives `["args", "a", "--help"]` to `get-arguments` of `wasi:cli/environment`, and to `cli::args()` (§ 17.5).
@@ -147,7 +147,7 @@ weasel run hello
 
 ### `weasel serve <world> [--addr <host>:<port>]`
 
-Compiles the world `<world>` in memory and serves it as an HTTP service: each request is given to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3, written by the world or by the world `wasl:std/service` that it includes (§ 17.1). Nothing is written to `build/`.
+Compiles the world `<world>` in memory and serves it as an HTTP service: each request is given to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3 (§ 17.1). Nothing is written to `build/`.
 
 - The world must export `wasi:http/handler`: ``error: world `app` does not export `wasi:http/handler`; its exports are `math` ``.
 - The service listens on `127.0.0.1:8080`, or on the address of `--addr`, and prints ``Serving `hello_http` on http://127.0.0.1:8080`` on standard error, once it accepts connections. With the port `0`, the system chooses a free port, which this line shows. The service runs until it is interrupted (`SIGINT`, Ctrl-C) or asked to terminate (`SIGTERM`), then exits with the code `0`.
