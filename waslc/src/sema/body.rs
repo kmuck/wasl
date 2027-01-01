@@ -234,7 +234,7 @@ impl<'a> FnCx<'a> {
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
-                _ => "use the value at once with `match`, `?`, `return` or `_ =`".to_string(),
+                _ => "use the value at once with `match`, `?`, `return` or a call statement".to_string(),
             };
             return err(
                 Code::HandlePosition,

@@ -2568,7 +2568,7 @@ pub(super) fn handle_in(
 }
 
 /// E0220 for a list in `ty` that holds a handle: only `option`, `result`, variants and
-/// tuples can carry one, from a call to `return`, `?`, `match`, `_ =` or a destructuring
+/// tuples can carry one, from a call to `return`, `?`, `match`, a call statement or a destructuring
 /// (§ 7.12).
 pub(super) fn no_handle_aggregate(
     types: &Types,

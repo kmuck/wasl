@@ -1140,8 +1140,6 @@ Each line is written in `run` of § 15.7 or in `handle` of § 15.8, unless it sa
 
 ## 15.10 The target program of 0.5: `shop`
 
-*Specified, not available yet.*
-
 `examples/shop` is a small shop: two HTTP services and a command that share their types and their logic, the small version of the backend of several services that WaSL aims at. It uses the features of 0.5: locals without type, `for`, bodies without braces, built-in functions with `.`, `==` on records, a type alias, doc comments, `use`, and the standard library: `json`, `http` and `cli`. 0.5 is done when it runs in the continuous integration.
 
 ```
