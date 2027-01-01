@@ -27,44 +27,27 @@ interface http {
   func on(request: borrow<types::request>, m: method, pattern: string) -> bool {
     if (request.get_method() != m)
       return false;
-    local have = internal::segments(path(request));
-    local want = internal::segments(pattern);
-    if (list.len(have) != list.len(want))
-      return false;
-    local i: u32 = 0;
-    while (i < list.len(want)) {
-      if (want[i] != "*" && want[i] != internal::decode(have[i], false))
-        return false;
-      i = i + 1;
-    }
-    return true;
+    return internal::matches(path(request), pattern);
   }
 
   /// The segment of the path at `index`, from 0, decoded: `"2"` for `/products/2` and
   /// 1. An index past the last segment traps.
   func segment(request: borrow<types::request>, index: u32) -> string {
-    return internal::decode(internal::segments(path(request))[index], false);
+    return internal::decode(internal::nth_segment(path(request), index), false);
   }
 
   /// The path of the request, without its query: `"/products/2"`.
   func path(request: borrow<types::request>) -> string {
     match (request.get_path_with_query()) {
       case some(p) {
-        match (text::find(p, "?")) {
-          case some(i) {
-            match (text::slice(p, 0, i)) {
-              case some(s) {
-                return s;
-              }
-              case none {
-                return p;
-              }
-            }
-          }
-          case none {
-            return p;
-          }
+        local b = string.bytes(p);
+        local i: u32 = 0;
+        while (i < list.len(b)) {
+          if (b[i] == 63)
+            return internal::cut(b, 0, i);
+          i = i + 1;
         }
+        return p;
       }
       case none {
         return "/";

@@ -145,13 +145,14 @@ weasel run hello
 # Hello, world!
 ```
 
-### `weasel serve <world> [--addr <host>:<port>]`
+### `weasel serve <world> [--addr <host>:<port>] [--reuse]`
 
 Compiles the world `<world>` in memory and serves it as an HTTP service: each request is given to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3 (§ 17.1). Nothing is written to `build/`.
 
 - The world must export `wasi:http/handler`: ``error: world `app` does not export `wasi:http/handler`; its exports are `math` ``.
 - The service listens on `127.0.0.1:8080`, or on the address of `--addr`, and prints ``Serving `hello_http` on http://127.0.0.1:8080`` on standard error, once it accepts connections. With the port `0`, the system chooses a free port, which this line shows. The service runs until it is interrupted (`SIGINT`, Ctrl-C) or asked to terminate (`SIGTERM`), then exits with the code `0`.
 - **Each request gets a new instance**, which no other request uses: globals start from their initial values for every request, and a request never waits for another one (§ 13.13). The instance lives until the task of `handle` has ended, after its response, while it writes the body.
+- With `--reuse`, a request gets an instance whose task has ended, if there is one, and a new instance otherwise. An instance still serves one request at a time, so a request never waits for another one, but its **globals keep the values that its earlier requests left**: a counter goes on counting. An instance that trapped is never reused. The option saves the instantiation of each request, a large part of its cost; it suits a service whose globals are constants or caches. At most 250 instances wait for a request.
 - A trap ends the request, which receives the status 500 without a body if no response was delivered yet; after the response, the body ends where the trap happened. The trap is printed on standard error (``error: request `GET /` trapped: integer divide by zero``), and the service goes on.
 - When `handle` returns `result.err(e)`, the request receives the status 500 without a body, and the error is printed on standard error (``error: request `GET /` failed: internal error: boom``).
 - The standard output and error of the component go to the standard error of `weasel`. Imports are composed as for `call`, and the component has no access to the network either.
@@ -278,4 +279,4 @@ The following commands are planned ([ROADMAP.md](../../ROADMAP.md)):
 
 ## 14.6 Runtime configuration
 
-`weasel` creates the wasmtime engine with the WasmGC proposal and its prerequisites enabled (chapter 12), for every component, whether it uses heap types or not. The async features of the Component Model that WASI 0.3 needs are enabled too; they are enabled by default in wasmtime since version 46. No feature beyond WASI 0.3, such as stackful tasks or threads of the Component Model, is enabled.
+`weasel` creates the wasmtime engine with the WasmGC proposal and its prerequisites enabled (chapter 12), for every component, whether it uses heap types or not. For `weasel serve`, the engine uses the pooling allocator of wasmtime, which keeps the memories, tables, GC heaps and stacks of up to 1000 instances ready, so that creating an instance for a request is cheap; more than 1000 requests at once receive the status 500. When the system cannot reserve the address space the pool needs, `weasel serve` allocates each instance on demand instead. The async features of the Component Model that WASI 0.3 needs are enabled too; they are enabled by default in wasmtime since version 46. No feature beyond WASI 0.3, such as stackful tasks or threads of the Component Model, is enabled.

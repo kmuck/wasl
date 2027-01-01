@@ -98,6 +98,72 @@ interface internal {
     return list.freeze(out);
   }
 
+  /// Whether `path` matches `pattern` segment by segment, where `*` stands for any
+  /// one segment and the other segments are compared with the decoded ones of
+  /// `path`. Empty segments are skipped, as in `segments`. Allocates only for a
+  /// segment with a `%` escape.
+  func matches(path: string, pattern: string) -> bool {
+    local a = string.bytes(path);
+    local b = string.bytes(pattern);
+    local i: u32 = 0;
+    local j: u32 = 0;
+    while (true) {
+      while (i < list.len(a) && a[i] == 47)
+        i = i + 1;
+      while (j < list.len(b) && b[j] == 47)
+        j = j + 1;
+      if (i == list.len(a) || j == list.len(b))
+        return i == list.len(a) && j == list.len(b);
+      local ai = i;
+      local escaped = false;
+      while (i < list.len(a) && a[i] != 47) {
+        if (a[i] == 37)
+          escaped = true;
+        i = i + 1;
+      }
+      local bj = j;
+      while (j < list.len(b) && b[j] != 47)
+        j = j + 1;
+      if (j - bj == 1 && b[bj] == 42)
+        continue;
+      if (escaped) {
+        if (decode(cut(a, ai, i), false) != cut(b, bj, j))
+          return false;
+      } else {
+        if (i - ai != j - bj)
+          return false;
+        local k: u32 = 0;
+        while (k < i - ai) {
+          if (a[ai + k] != b[bj + k])
+            return false;
+          k = k + 1;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// The segment at `index` of a path, from 0, without the empty ones. An index past
+  /// the last segment traps.
+  func nth_segment(path: string, index: u32) -> string {
+    local a = string.bytes(path);
+    local i: u32 = 0;
+    local n: u32 = 0;
+    while (true) {
+      while (i < list.len(a) && a[i] == 47)
+        i = i + 1;
+      if (i == list.len(a))
+        trap();
+      local start = i;
+      while (i < list.len(a) && a[i] != 47)
+        i = i + 1;
+      if (n == index)
+        return cut(a, start, i);
+      n = n + 1;
+    }
+    return "";
+  }
+
   /// The segments of a path, without the empty ones.
   func segments(path: string) -> list<string> {
     local parts = text::split(path, "/");
@@ -121,6 +187,13 @@ interface internal {
   /// escape is kept as it is; a result that is not UTF-8 gives `s`.
   func decode(s: string, plus: bool) -> string {
     local b = string.bytes(s);
+    local plain = true;
+    for (c in b) {
+      if (c == 37 || (plus && c == 43))
+        plain = false;
+    }
+    if (plain)
+      return s;
     local out: list<mut u8> = list.filled(list.len(b), 0);
     local i: u32 = 0;
     local n: u32 = 0;

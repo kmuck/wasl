@@ -14,7 +14,7 @@ interface text {
     local count: u32 = 1;
     local i: u32 = 0;
     while (i + list.len(sep) <= list.len(b)) {
-      if (internal::bytes_at(b, i, sep)) {
+      if (b[i] == sep[0] && internal::bytes_at(b, i, sep)) {
         count = count + 1;
         i = i + list.len(sep);
       } else
@@ -25,7 +25,7 @@ interface text {
     local start: u32 = 0;
     i = 0;
     while (i + list.len(sep) <= list.len(b)) {
-      if (internal::bytes_at(b, i, sep)) {
+      if (b[i] == sep[0] && internal::bytes_at(b, i, sep)) {
         parts[k] = internal::cut(b, start, i);
         k = k + 1;
         i = i + list.len(sep);
@@ -107,9 +107,11 @@ interface text {
   func find(s: string, part: string) -> option<u32> {
     local b = string.bytes(s);
     local p = string.bytes(part);
+    if (list.len(p) == 0)
+      return option.some(0);
     local i: u32 = 0;
     while (i + list.len(p) <= list.len(b)) {
-      if (internal::bytes_at(b, i, p))
+      if (b[i] == p[0] && internal::bytes_at(b, i, p))
         return option.some(i);
       i = i + 1;
     }

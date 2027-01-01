@@ -89,13 +89,41 @@ impl WasiHttpHooks for NoNetwork {
 /// The wasmtime engine, with WasmGC and its prerequisites (§ 14.6), and the async of
 /// the Component Model.
 pub fn engine() -> Result<Engine> {
+    Engine::new(&config()).map_err(|e| Error::new(format!("cannot create the engine: {e:#}")))
+}
+
+/// The engine of `weasel serve`: the engine above with the pooling allocator of
+/// wasmtime, which keeps the memories, tables, GC heaps and stacks of instances ready
+/// for the next one, so that an instance per request costs less (§ 14.6). When the
+/// system cannot reserve the address space it needs, the engine allocates on demand.
+pub fn serving_engine() -> Result<Engine> {
+    let mut pool = wasmtime::PoolingAllocationConfig::default();
+    pool.total_component_instances(MAX_INSTANCES)
+        .total_core_instances(4 * MAX_INSTANCES)
+        .total_memories(MAX_INSTANCES)
+        .total_tables(4 * MAX_INSTANCES)
+        .total_gc_heaps(MAX_INSTANCES)
+        .total_stacks(MAX_INSTANCES);
+    let mut config = config();
+    config.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pool));
+    match Engine::new(&config) {
+        Ok(engine) => Ok(engine),
+        Err(_) => engine(),
+    }
+}
+
+/// The number of instances that the pooling allocator of `weasel serve` keeps: the
+/// requests served at the same time, and the instances kept for reuse.
+pub const MAX_INSTANCES: u32 = 1000;
+
+fn config() -> Config {
     let mut config = Config::new();
     config
         .wasm_reference_types(true)
         .wasm_function_references(true)
         .wasm_gc(true)
         .wasm_component_model_async(true);
-    Engine::new(&config).map_err(|e| Error::new(format!("cannot create the engine: {e:#}")))
+    config
 }
 
 /// The imports that the host provides: WASI 0.2 and 0.3, and `wasi:http` 0.3.

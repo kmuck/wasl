@@ -106,6 +106,10 @@ enum Command {
         /// Address to listen on
         #[arg(long, value_name = "HOST:PORT", default_value = "127.0.0.1:8080")]
         addr: SocketAddr,
+        /// Serve the next request with an instance whose request has ended, instead of
+        /// a new instance: faster, but the globals stay from one request to the next
+        #[arg(long)]
+        reuse: bool,
     },
     /// Run the tests of the test files (tests/)
     Test {
@@ -164,7 +168,9 @@ fn run(command: Command) -> Result<ExitCode> {
             let (world, args) = command.split_first().expect("a world");
             return run::run(&Project::load()?, world, args);
         }
-        Command::Serve { world, addr } => serve::serve(&Project::load()?, &world, addr)?,
+        Command::Serve { world, addr, reuse } => {
+            serve::serve(&Project::load()?, &world, addr, reuse)?
+        }
         Command::Test { filter } => return test::test(&mut Project::load()?, filter.as_deref()),
         Command::Fmt { check } => return fmt::fmt(check),
         Command::Clean => {

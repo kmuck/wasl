@@ -911,11 +911,14 @@ fn run() {
 const SERVICE: &str = r#"
 use wasi:http/types;
 
+global served: mut u32 = 0;
+
 world service {
   import wasi:http/types;
 
   export wasi:http/handler {
     async func handle(request: types::request) -> result<types::response, types::error_code> {
+      served = served + 1;
       local path: string = "/";
       match (request.get_path_with_query()) {
         case some(p) {
@@ -941,7 +944,10 @@ world service {
       if (path == "/late") {
         zero = 1 / zero;
       }
-      stream.write(body_tx, string.bytes(path + "!\n"));
+      local text = path + "!\n";
+      if (path == "/count")
+        text = u32.to_string(served) + "\n";
+      stream.write(body_tx, string.bytes(text));
       stream.close(body_tx);
       future.write(trailers_tx, result.ok(option.none));
     }
@@ -995,6 +1001,40 @@ fn get(addr: &str, path: &str) -> (u16, String) {
 /// `SIGTERM`.
 #[cfg(unix)]
 #[test]
+fn serve_reuse() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let dir = wasi_project(SERVICE);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weasel"))
+        .args(["serve", "service", "--addr", "127.0.0.1:0", "--reuse"])
+        .current_dir(dir.path())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    stderr.read_line(&mut line).unwrap();
+    let addr = line
+        .strip_prefix("Serving `service` on http://")
+        .unwrap_or_else(|| panic!("{line}"))
+        .trim()
+        .to_string();
+    // With `--reuse`, the next request goes to the instance of the last one, whose
+    // global goes on counting.
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 2\n".to_string()));
+    assert_eq!(get(&addr, "/karim"), (200, "Hello, /karim!\n".to_string()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 4\n".to_string()));
+    // An instance that trapped is dropped: the next request gets a new one.
+    assert_eq!(get(&addr, "/trap"), (500, String::new()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn serve() {
     use std::io::{BufRead, BufReader, Read};
     use std::process::Stdio;
@@ -1029,6 +1069,9 @@ fn serve() {
     assert_eq!(get(&addr, "/late"), (200, "Hello, ".to_string()));
     // Each request has its own instance: the service goes on after a trap.
     assert_eq!(get(&addr, "/again"), (200, "Hello, /again!\n".to_string()));
+    // A new instance for each request: the global starts again.
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
+    assert_eq!(get(&addr, "/count"), (200, "Hello, 1\n".to_string()));
 
     // `SIGTERM` ends the service with the exit code 0.
     let killed = Command::new("kill")
