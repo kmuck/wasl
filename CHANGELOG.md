@@ -13,6 +13,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`wasi:sql` and `wasi:keyvalue`, experimental** (§ 14.2): `weasel` implements these two WASI proposals itself, from frozen copies of their WIT in [`weasel/wit`](weasel/wit/README.md) that a project adds as path dependencies. `weasel serve --sql <name>=<url>` gives a component the Postgres database that it opens by name, through one pool of connections that every instance shares; the component never sees the URL. `weasel serve --kv redis://…` keeps the buckets of `wasi:keyvalue/store` on Redis; they are in memory otherwise, also for `call`, `run` and `test`. `atomics` and `batch` of `wasi:keyvalue` are not provided yet.
+- [`examples/auth`](examples/auth): an authentication service, `POST /login` against Postgres, then `GET /me` and `POST /logout` against Redis alone, run in the continuous integration with a real Postgres and Redis.
+
+### Fixed
+
+- The message of E0206 for a type and a function of the same name said `self.types` instead of `types`.
+
 ## [0.5.0] - 2027-01-01
 
 Readability, the standard library and the tooling, implementing the [v0.5 specification](docs/spec_v0.5/README.md) (provisional until v0.6). The target program, [`examples/shop`](examples/shop), two HTTP services and a command that share one logic and the standard library, is formatted, built, tested, served and run in the continuous integration, with `weasel` alone. `wasl:std/fs` and `weasel run --dir`, specified in v0.5, are moved to 0.6: `wasi:filesystem` gives the directories of a program as a list of handles, which WaSL cannot hold yet.

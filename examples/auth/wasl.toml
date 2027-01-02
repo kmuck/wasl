@@ -1,0 +1,12 @@
+[package]
+namespace = "example"
+name = "auth"
+version = "0.1.0"
+
+[dependencies]
+"wasi:http" = "0.3.0"
+"wasi:clocks" = "0.3.0"
+"wasi:random" = "0.3.0"
+# Frozen copies of two proposals that are not stable yet, provided by `weasel`.
+"wasi:sql" = { path = "../../weasel/wit/sql" }
+"wasi:keyvalue" = { path = "../../weasel/wit/keyvalue" }

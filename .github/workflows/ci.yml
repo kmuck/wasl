@@ -105,3 +105,32 @@ jobs:
           wait $catalog
           wait $orders
           test "$(echo '{"customer": "ada", "lines": [{"product_id": 3, "quantity": 2}]}' | $weasel run shopctl)" = "ada: 18.00"
+      # The demo of wasi:sql and wasi:keyvalue, which weasel implements itself: a real
+      # Postgres and a real Redis, started in containers.
+      - name: Run examples/auth
+        if: matrix.crate == 'weasel'
+        working-directory: examples/auth
+        run: |
+          weasel=../../weasel/target/debug/weasel
+          docker run -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=auth postgres:16
+          docker run -d --name redis -p 6379:6379 redis:7
+          for i in $(seq 1 60); do docker exec postgres pg_isready -U postgres -d auth && break; sleep 1; done
+          docker exec -i postgres psql -v ON_ERROR_STOP=1 -U postgres -d auth < db/schema.sql
+          $weasel fmt --check
+          out=$($weasel test)
+          echo "$out"
+          echo "$out" | grep -q "5 passed"
+          $weasel serve auth --addr 127.0.0.1:8083 \
+            --sql users=postgres://postgres:ci@127.0.0.1:5432/auth --kv redis://127.0.0.1:6379 &
+          server=$!
+          for i in $(seq 1 300); do curl -s -o /dev/null http://127.0.0.1:8083/ && break; sleep 0.1; done
+          url=http://127.0.0.1:8083
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d '{"email": "ada@example.com", "password": "nope"}' $url/login)" = "401"
+          token=$(curl -sS --max-time 10 -d '{"email": "ada@example.com", "password": "analytical-engine"}' $url/login | sed -n 's/^{"token":"\([0-9a-f]*\)"}$/\1/p')
+          test ${#token} = 64
+          test "$(docker exec redis redis-cli exists "sessions:$token")" = "1"
+          test "$(curl -sS --max-time 10 -H "Authorization: Bearer $token" $url/me)" = '{"id":1,"name":"Ada Lovelace"}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $token" $url/logout)" = "204"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" $url/me)" = "401"
+          kill $server
+          wait $server

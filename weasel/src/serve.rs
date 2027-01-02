@@ -19,9 +19,10 @@ use wasmtime_wasi_http::p3::bindings::http::types::ErrorCode;
 use wasmtime_wasi_http::{WasiBody, WasiHttpView};
 
 use crate::error::{Error, Result};
-use crate::host::{self, Host};
+use crate::host::{self, Host, Services};
 use crate::project::Project;
 use crate::run::foreign_export;
+use crate::{keyvalue, sql};
 
 /// What every request needs: the engine and the component, ready to be instantiated,
 /// and unless `--fresh` is given, the instances that have served a request and wait for another.
@@ -29,13 +30,23 @@ struct Server {
     engine: Engine,
     pre: ProxyPre<Host>,
     reuse: bool,
+    services: Services,
     idle: Mutex<Vec<(Store<Host>, Proxy)>>,
 }
 
 /// Serves the world `world` on `addr` until `weasel` is interrupted. With `reuse`, an
 /// instance whose request has ended serves the next one, with its globals as that
 /// request left them; an instance that trapped is dropped.
-pub fn serve(project: &Project, world: &str, addr: SocketAddr, reuse: bool) -> Result<()> {
+/// `sql` and `kv` give the databases of `wasi:sql` and the store of `wasi:keyvalue`,
+/// which every instance shares.
+pub fn serve(
+    project: &Project,
+    world: &str,
+    addr: SocketAddr,
+    reuse: bool,
+    sql: &[String],
+    kv: &str,
+) -> Result<()> {
     let analysis = project.analyze()?;
     let def = analysis
         .world(world)
@@ -49,14 +60,21 @@ pub fn serve(project: &Project, world: &str, addr: SocketAddr, reuse: bool) -> R
         .instantiate_pre(&component)
         .and_then(ServicePre::new)
         .map_err(|e| Error::new(format!("cannot instantiate world `{world}`: {e:#}")))?;
-    let server = Arc::new(Server {
-        engine,
-        pre: ProxyPre::P3(pre),
-        reuse,
-        idle: Mutex::new(Vec::new()),
-    });
+    let databases = sql::Databases::new(sql)?;
 
     host::block_on(async move {
+        databases.check().await?;
+        let services = Services {
+            databases,
+            store: keyvalue::Store::new(Some(kv)).await?,
+        };
+        let server = Arc::new(Server {
+            engine,
+            pre: ProxyPre::P3(pre),
+            reuse,
+            services,
+            idle: Mutex::new(Vec::new()),
+        });
         let listener =
             listen(addr).map_err(|e| Error::new(format!("cannot listen on {addr}: {e}")))?;
         let interrupted = interrupted()?;
@@ -181,7 +199,7 @@ impl Server {
         let (mut store, proxy) = match idle {
             Some(instance) => instance,
             None => {
-                let mut store = Store::new(&self.engine, Host::quiet());
+                let mut store = Store::new(&self.engine, Host::quiet().with(&self.services));
                 let proxy = self.pre.instantiate_async(&mut store).await?;
                 (store, proxy)
             }

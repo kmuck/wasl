@@ -14,7 +14,7 @@ Every command except `init` must be run from the **root of a WaSL project**, the
 | `weasel wit` | Prints the WIT of the package |
 | `weasel call <world> <function> [args…]` | Calls a function exported by a world |
 | `weasel run <world> [args…]` | Runs a world as a command, through its export of `wasi:cli/run` |
-| `weasel serve <world> [--addr <host>:<port>]` | Serves a world over HTTP, through its export of `wasi:http/handler` |
+| `weasel serve <world> [--addr <host>:<port>] [--sql <name>=<url>] [--kv <url>]` | Serves a world over HTTP, through its export of `wasi:http/handler` |
 | `weasel test [<filter>]` | Runs the tests of `tests/`, each in a new instance |
 | `weasel clean` | Removes the `build/` directory |
 
@@ -107,6 +107,8 @@ The exit code is `1` when a test fails. What the tests write to their standard o
 
 The components that `call`, `run`, `serve` and `test` run get WASI 0.2 and 0.3 and `wasi:http` 0.3 from the host, without environment variables, filesystem or network: sockets are refused and outgoing HTTP requests are denied.
 
+`weasel` also implements two WASI proposals that are not stable yet, whose frozen WIT is in [`wit/`](wit/README.md): `wasi:sql` on Postgres and `wasi:keyvalue/store` in memory or on Redis. `weasel serve --sql users=postgres://localhost/auth` gives the database that a component opens as `users`, with one pool of connections for all its instances, and `--kv redis://localhost` keeps the buckets on Redis instead of in memory. See [`examples/auth`](../examples/auth).
+
 ## Project layout
 
 ```
@@ -163,6 +165,8 @@ weasel/
 │   ├── serve.rs       # weasel serve: HTTP server, one request at a time per instance
 │   ├── test.rs        # weasel test: runs the tests, one instance per test
 │   ├── host.rs        # wasmtime engine and host: WASI 0.2 and 0.3, wasi:http 0.3
+│   ├── sql.rs         # wasi:sql on Postgres (wit/sql)
+│   ├── keyvalue.rs    # wasi:keyvalue/store in memory or on Redis (wit/keyvalue)
 │   ├── compose.rs     # plugs the components that provide the imports of a world
 │   └── error.rs       # errors reported to the user
 └── tests/
@@ -177,6 +181,8 @@ Example projects live in [`examples/`](../examples) at the root of the repositor
 |---|---|
 | [`waslc`](../waslc) | the WaSL compiler (path dependency) |
 | [`wasmtime`](https://crates.io/crates/wasmtime) + [`wasmtime-wasi`](https://crates.io/crates/wasmtime-wasi) + [`wasmtime-wasi-http`](https://crates.io/crates/wasmtime-wasi-http) | run the components, with WASI and `wasi:http` |
+| [`tokio-postgres`](https://crates.io/crates/tokio-postgres) + [`deadpool-postgres`](https://crates.io/crates/deadpool-postgres) | `wasi:sql` on Postgres, with a pool of connections |
+| [`redis`](https://crates.io/crates/redis) | `wasi:keyvalue` on Redis |
 | [`wac-graph`](https://crates.io/crates/wac-graph) | composes a component with the components that provide its imports |
 | [`hyper`](https://crates.io/crates/hyper) + [`http-body-util`](https://crates.io/crates/http-body-util) + [`futures`](https://crates.io/crates/futures) | the HTTP server of `serve` |
 | [`clap`](https://crates.io/crates/clap) | command-line interface |

@@ -7,7 +7,8 @@
 //! - An interface of a path dependency that is a WaSL project, by the first world of
 //!   that project that exports it.
 //! - The interfaces of WASI 0.2 and 0.3 that wasmtime implements, and those of
-//!   `wasi:http` 0.3, are left to the host.
+//!   `wasi:http` 0.3, are left to the host, with the proposals `wasi:sql` and
+//!   `wasi:keyvalue` that `weasel` implements.
 //!
 //! Providers are composed in turn when they have imports of their own.
 
@@ -27,6 +28,9 @@ const HOST_PACKAGES: &[&str] = &[
     "wasi:filesystem",
     "wasi:sockets",
     "wasi:http",
+    // Proposals that `weasel` implements itself (wit/README.md).
+    "wasi:sql",
+    "wasi:keyvalue",
 ];
 
 /// Whether the host provides an imported interface, `wasi:cli/stdout@0.2.6`.

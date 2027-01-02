@@ -1,0 +1,60 @@
+use wasi:keyvalue/store;
+
+/// The sessions, on the memory store that `weasel test` gives each test.
+interface sessions_test {
+
+  func hex_of_bytes() -> result<_, string> {
+    if (sessions::hex([0, 9, 10, 171, 255]) != "00090aabff")
+      return result.err("expected 00090aabff");
+    return result.ok;
+  }
+
+  func decode_what_encode_wrote() -> result<_, string> {
+    local s = sessions::session { user_id: 7, name: "Ada Lovelace", expires: 1800000000 };
+    if (sessions::decode(string.bytes(sessions::encode(s))) != result.ok(s))
+      return result.err("the session changed");
+    return result.ok;
+  }
+
+  func malformed_session() -> result<_, string> {
+    if (sessions::decode(string.bytes("7\nAda")) != result.err("malformed session"))
+      return result.err("expected `malformed session`");
+    return result.ok;
+  }
+
+  func open_find_close() -> result<_, string> {
+    local token = sessions::open(accounts::user { id: 1, name: "Ada" })?;
+    if (string.len(token) != 64)
+      return result.err("expected a token of 64 hex digits");
+    match (sessions::find(token)?) {
+      case some(s) {
+        if (s.user_id != 1 || s.name != "Ada")
+          return result.err("wrong session");
+      }
+      case none {
+        return result.err("the session is missing");
+      }
+    }
+    sessions::close(token)?;
+    if (sessions::find(token)? != option.none)
+      return result.err("the session is still open");
+    return result.ok;
+  }
+
+  func expired_session() -> result<_, string> {
+    local s = sessions::session { user_id: 1, name: "Ada", expires: 100 };
+    match (store::open("sessions")) {
+      case ok(b) {
+        if (b.set("old", string.bytes(sessions::encode(s))) != result.ok)
+          return result.err("set");
+      }
+      case err(e) {
+        return result.err("open");
+      }
+    }
+    if (sessions::find("old")? != option.none)
+      return result.err("an expired session was found");
+    return result.ok;
+  }
+
+}

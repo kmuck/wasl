@@ -457,7 +457,7 @@ impl<'a> Analyzer<'a> {
                             Code::DuplicateName,
                             name.span,
                             format!(
-                                "`{}` is already declared as {previous} in interface `{}`: self.types and functions of an interface share one namespace",
+                                "`{}` is already declared as {previous} in interface `{}`: types and functions of an interface share one namespace",
                                 name.name, iface.name.name
                             ),
                         );

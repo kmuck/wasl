@@ -1,0 +1,164 @@
+use wasi:clocks/system_clock;
+use wasi:keyvalue/store;
+use wasi:random/random;
+use wasl:std/text;
+
+/// The sessions, in the bucket `sessions` of `wasi:keyvalue` (Redis, or the memory of
+/// `weasel`). The key is the token, the value `<user id>\n<name>\n<expiry>`, with the
+/// expiry in seconds since 1970: `wasi:keyvalue` has no expiry of its own.
+interface sessions {
+
+  record session {
+    user_id: s32,
+    name: string,
+    expires: s64,
+  }
+
+  /// A session lasts one hour.
+  func lifetime() -> s64 {
+    return 3600;
+  }
+
+  /// Opens a session for `user`, and returns its token: 32 random bytes, in hex.
+  func open(user: accounts::user) -> result<string, string> {
+    local token = hex(random::get_random_bytes(32));
+    local s = session { user_id: user.id, name: user.name, expires: now() + lifetime() };
+    local b = bucket()?;
+    check(b.set(token, string.bytes(encode(s))))?;
+    return result.ok(token);
+  }
+
+  /// The session of `token`, if it exists and has not expired.
+  func find(token: string) -> result<option<session>, string> {
+    local b = bucket()?;
+    match (value(b.get(token))?) {
+      case none {
+        return result.ok(option.none);
+      }
+      case some(bytes) {
+        local s = decode(bytes)?;
+        if (s.expires <= now()) {
+          check(b.delete(token))?;
+          return result.ok(option.none);
+        }
+        return result.ok(option.some(s));
+      }
+    }
+  }
+
+  func close(token: string) -> result<_, string> {
+    local b = bucket()?;
+    return check(b.delete(token));
+  }
+
+  func encode(s: session) -> string {
+    return s32.to_string(s.user_id) + "\n" + s.name + "\n" + s64.to_string(s.expires);
+  }
+
+  func decode(bytes: list<u8>) -> result<session, string> {
+    match (string.from_bytes(bytes)) {
+      case some(value) {
+        local parts = text::split(value, "\n");
+        if (list.len(parts) != 3)
+          return result.err("malformed session");
+        match (s32.parse(parts[0])) {
+          case some(id) {
+            match (s64.parse(parts[2])) {
+              case some(expires) {
+                return result.ok(session { user_id: id, name: parts[1], expires: expires });
+              }
+              case none {
+                return result.err("malformed expiry");
+              }
+            }
+          }
+          case none {
+            return result.err("malformed user id");
+          }
+        }
+      }
+      case none {
+        return result.err("the session is not UTF-8");
+      }
+    }
+  }
+
+  func now() -> s64 {
+    return system_clock::now().seconds;
+  }
+
+  func bucket() -> result<store::bucket, string> {
+    match (store::open("sessions")) {
+      case ok(b) {
+        return result.ok(b);
+      }
+      case err(e) {
+        return result.err(describe(e));
+      }
+    }
+  }
+
+  /// `r` with the error of `wasi:keyvalue` as text.
+  func check(r: result<_, store::error>) -> result<_, string> {
+    match (r) {
+      case ok {
+        return result.ok;
+      }
+      case err(e) {
+        return result.err(describe(e));
+      }
+    }
+  }
+
+  /// `r` with the error of `wasi:keyvalue` as text.
+  func value(r: result<option<list<u8>>, store::error>) -> result<option<list<u8>>, string> {
+    match (r) {
+      case ok(v) {
+        return result.ok(v);
+      }
+      case err(e) {
+        return result.err(describe(e));
+      }
+    }
+  }
+
+  func describe(e: store::error) -> string {
+    match (e) {
+      case no_such_store {
+        return "no such store";
+      }
+      case access_denied {
+        return "access denied";
+      }
+      case other(message) {
+        return message;
+      }
+    }
+  }
+
+  /// `[0, 171]` is `"00ab"`.
+  func hex(bytes: list<u8>) -> string {
+    local out: list<mut u8> = list.filled(2 * list.len(bytes), 0);
+    local i: u32 = 0;
+    for (b in bytes) {
+      out[i] = digit(b / 16);
+      out[i + 1] = digit(b % 16);
+      i = i + 2;
+    }
+    match (string.from_bytes(list.freeze(out))) {
+      case some(s) {
+        return s;
+      }
+      case none {
+        return "";
+      }
+    }
+  }
+
+  func digit(d: u8) -> u8 {
+    if (d < 10)
+      return 48 + d;
+    return 87 + d;
+  }
+
+}

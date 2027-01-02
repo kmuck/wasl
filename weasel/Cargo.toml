@@ -22,6 +22,11 @@ wac-graph = "0.12"
 wasmtime-wasi = "49"
 # `wasi:http` 0.3 for `weasel serve`, without the client of outgoing requests (§ 14.2).
 wasmtime-wasi-http = { version = "49", default-features = false, features = ["p3", "component-model-async"] }
+# `wasi:sql` on Postgres and `wasi:keyvalue` on Redis (wit/README.md).
+bytes = "1"
+deadpool-postgres = "0.14"
+tokio-postgres = "0.7"
+redis = { version = "0.32", default-features = false, features = ["tokio-comp", "connection-manager"] }
 
 [dev-dependencies]
 tempfile = "3"

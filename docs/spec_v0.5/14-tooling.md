@@ -124,6 +124,7 @@ Each `call` runs on a fresh instance: globals start from their initial values.
 
 - an interface of the package is provided by the component of the first world, in declaration order, that exports it; an interface of a path dependency that is a WaSL project, by the first world of that project that exports it. Their components are built in memory and composed in turn if they have imports of their own;
 - an interface of WASI 0.2 or 0.3 that wasmtime provides (`wasi:cli`, `wasi:io`, `wasi:clocks`, `wasi:random`, `wasi:filesystem`, `wasi:sockets`), or of `wasi:http` 0.3, is provided by the host. The component's standard output and standard error both go to the standard error of `weasel`, so that standard output only receives the result (§ 14.1). The component has no environment variables and no access to the filesystem or the network: sockets are refused, and an outgoing request of `wasi:http` fails with `HTTP-request-denied`;
+- an interface of the proposals `wasi:sql` (`types`, `readwrite`) and `wasi:keyvalue` (`store`), whose frozen copies are in `weasel/wit` and which a project adds as path dependencies, is provided by `weasel` itself (experimental, see `weasel serve --sql` and `--kv` below). `connection.open` fails unless the database is given with `--sql`, and the buckets of `wasi:keyvalue` are kept in memory, empty when the command starts;
 - any other import is an error: ``error: no component provides `example:catalog/carts@0.1.0`: add it as a path dependency on a WaSL project``.
 
 Every instance of the composition is fresh for each `call`. Only the functions of the interfaces of the package can be called; the functions of a foreign export run with `weasel run` (`wasi:cli/run`) and `weasel serve` (`wasi:http/handler`), below. An async function is called like the others: `call` waits until it has delivered its result, and until its task has ended (§ 8.21), then prints the result. A trap after `task.return` is an error too, and the result is not printed.
@@ -145,7 +146,7 @@ weasel run hello
 # Hello, world!
 ```
 
-### `weasel serve <world> [--addr <host>:<port>] [--fresh]`
+### `weasel serve <world> [--addr <host>:<port>] [--fresh] [--sql <name>=<url>]… [--kv <url>]`
 
 Compiles the world `<world>` in memory and serves it as an HTTP service: each request is given to the `handle` function of its export of `wasi:http/handler`, of WASI 0.3 (§ 17.1). Nothing is written to `build/`.
 
@@ -157,6 +158,8 @@ Compiles the world `<world>` in memory and serves it as an HTTP service: each re
 - A trap ends the request, which receives the status 500 without a body if no response was delivered yet; after the response, the body ends where the trap happened. The trap is printed on standard error (``error: request `GET /` trapped: integer divide by zero``), and the service goes on.
 - When `handle` returns `result.err(e)`, the request receives the status 500 without a body, and the error is printed on standard error (``error: request `GET /` failed: internal error: boom``).
 - The standard output and error of the component go to the standard error of `weasel`. Imports are composed as for `call`, and the component has no access to the network either.
+- `--sql <name>=<url>` gives the component the Postgres database that it opens with `connection.open("<name>")` of `wasi:sql`: `--sql users=postgres://localhost/auth`. It can be repeated, once per name. The component never sees the URL or its password. Each database has one pool of at most 16 connections that every instance shares, and `weasel` connects once when it starts, so that a wrong URL fails at once: ``error: cannot connect to database `users`: …``. Placeholders are written `?`, or `$1`; parameters, always strings in `wasi:sql`, are sent as text, which Postgres reads as the type that the query gives them. `query` returns the cells of the rows one after the other, each with the name of its column; a column whose type has no `data-type` is cast in the query (`created_at::text`).
+- `--kv <url>` keeps the buckets of `wasi:keyvalue/store` in `memory`, the default, shared by every instance until the service stops, or on a Redis server, `--kv redis://localhost`, where the key `k` of the bucket `b` is `b:k`.
 
 ```sh
 weasel serve hello_http &

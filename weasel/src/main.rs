@@ -7,10 +7,12 @@ mod error;
 mod fmt;
 mod host;
 mod init;
+mod keyvalue;
 mod manifest;
 mod project;
 mod run;
 mod serve;
+mod sql;
 mod test;
 
 use std::fs;
@@ -110,6 +112,14 @@ enum Command {
         /// values, instead of an instance whose request has ended
         #[arg(long)]
         fresh: bool,
+        /// Give the database `NAME` that the world opens with `wasi:sql` (experimental):
+        /// `--sql users=postgres://localhost/auth`; repeat for several databases
+        #[arg(long, value_name = "NAME=URL")]
+        sql: Vec<String>,
+        /// Keep the buckets of `wasi:keyvalue` (experimental) in `memory`, or on a
+        /// Redis server: `--kv redis://localhost`
+        #[arg(long, value_name = "URL", default_value = "memory")]
+        kv: String,
     },
     /// Run the tests of the test files (tests/)
     Test {
@@ -168,9 +178,13 @@ fn run(command: Command) -> Result<ExitCode> {
             let (world, args) = command.split_first().expect("a world");
             return run::run(&Project::load()?, world, args);
         }
-        Command::Serve { world, addr, fresh } => {
-            serve::serve(&Project::load()?, &world, addr, !fresh)?
-        }
+        Command::Serve {
+            world,
+            addr,
+            fresh,
+            sql,
+            kv,
+        } => serve::serve(&Project::load()?, &world, addr, !fresh, &sql, &kv)?,
         Command::Test { filter } => return test::test(&mut Project::load()?, filter.as_deref()),
         Command::Fmt { check } => return fmt::fmt(check),
         Command::Clean => {

@@ -1,0 +1,177 @@
+use wasi:http/types;
+use wasl:std/http;
+use wasl:std/json;
+use wasl:std/text;
+
+/// The authentication service: `POST /login` checks an email and a password in
+/// Postgres and opens a session in Redis, `GET /me` reads the session of a token from
+/// Redis alone, and `POST /logout` closes it. Run it with
+/// `weasel serve auth --sql users=postgres://localhost/auth --kv redis://localhost`
+/// (see README.md).
+world auth {
+  import wasi:http/types;
+  import wasi:sql/types;
+  import wasi:sql/readwrite;
+  import wasi:keyvalue/store;
+  import wasi:clocks/system_clock;
+  import wasi:random/random;
+
+  export wasi:http/handler {
+    async func handle(request: types::request) -> result<types::response, types::error_code> {
+      local answer = auth_api::route(request);
+      local (response, body) = http::response(answer);
+      task.return(result.ok(response));
+      http::write(body, answer.body);
+    }
+  }
+}
+
+interface auth_api {
+
+  async func route(request: types::request) -> http::answer {
+    if (http::on(request, http::method::get, "/me"))
+      return me(bearer(request));
+    if (http::on(request, http::method::post, "/logout"))
+      return logout(bearer(request));
+    if (http::on(request, http::method::post, "/login")) {
+      match (http::text(request)) {
+        case ok(body) {
+          return login(body);
+        }
+        case err(message) {
+          return http::reply(400, "text/plain", message + "\n");
+        }
+      }
+    }
+    return http::not_found();
+  }
+
+  /// Reads `{"email": "ada@example.com", "password": "…"}`, and answers a new token.
+  func login(body: string) -> http::answer {
+    match (read_credentials(body)) {
+      case err(message) {
+        return http::reply(400, "text/plain", message + "\n");
+      }
+      case ok(c) {
+        match (accounts::check(c.email, c.password)) {
+          case err(message) {
+            return failure(message);
+          }
+          case ok(found) {
+            match (found) {
+              case none {
+                return http::reply(401, "text/plain", "wrong email or password\n");
+              }
+              case some(user) {
+                match (sessions::open(user)) {
+                  case ok(token) {
+                    local v = json::value::object([tuple("token", json::value::text(token))]);
+                    return http::reply(200, "application/json", json::stringify(v) + "\n");
+                  }
+                  case err(message) {
+                    return failure(message);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// The user of the session of the token, without a query to Postgres.
+  func me(token: option<string>) -> http::answer {
+    match (token) {
+      case none {
+        return unauthorized();
+      }
+      case some(t) {
+        match (sessions::find(t)) {
+          case err(message) {
+            return failure(message);
+          }
+          case ok(found) {
+            match (found) {
+              case none {
+                return unauthorized();
+              }
+              case some(s) {
+                local v = json::value::object([
+                  tuple("id", json::from_u64(u64(s.user_id))),
+                  tuple("name", json::value::text(s.name)),
+                ]);
+                return http::reply(200, "application/json", json::stringify(v) + "\n");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func logout(token: option<string>) -> http::answer {
+    match (token) {
+      case none {
+        return unauthorized();
+      }
+      case some(t) {
+        match (sessions::close(t)) {
+          case ok {
+            return http::reply(204, "text/plain", "");
+          }
+          case err(message) {
+            return failure(message);
+          }
+        }
+      }
+    }
+  }
+
+  record credentials {
+    email: string,
+    password: string,
+  }
+
+  func read_credentials(body: string) -> result<credentials, string> {
+    local v = json::parse(body)?;
+    return result.ok(credentials { email: text_field(v, "email")?, password: text_field(v, "password")? });
+  }
+
+  func text_field(v: json::value, name: string) -> result<string, string> {
+    match (json::field(v, name)) {
+      case some(f) {
+        match (json::as_text(f)) {
+          case some(s) {
+            return result.ok(s);
+          }
+          case none {
+            return result.err("`" + name + "` is not a string");
+          }
+        }
+      }
+      case none {
+        return result.err("missing field `" + name + "`");
+      }
+    }
+  }
+
+  /// The token of `Authorization: Bearer <token>`.
+  func bearer(request: borrow<types::request>) -> option<string> {
+    local value = http::header(request, "authorization")?;
+    if (!text::starts_with(value, "Bearer "))
+      return option.none;
+    return text::slice(value, 7, string.len(value));
+  }
+
+  func unauthorized() -> http::answer {
+    return http::reply(401, "text/plain", "no valid session\n");
+  }
+
+  /// A failure of Postgres or Redis. A demo shows its message; a real service would
+  /// log it instead.
+  func failure(message: string) -> http::answer {
+    return http::reply(500, "text/plain", "internal error: " + message + "\n");
+  }
+
+}

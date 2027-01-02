@@ -1316,3 +1316,87 @@ interface print_test {
     assert_eq!(run.stdout, "ok    print_test::prints\n\n1 passed\n");
     assert_eq!(run.stderr, "hello\n");
 }
+
+/// The proposals that `weasel` implements (wit/README.md): `wasi:keyvalue/store` in
+/// memory, and `wasi:sql` without a database, whose error names `--sql`.
+#[test]
+fn keyvalue_and_sql() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let wit = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit");
+    write(
+        &root.join("wasl.toml"),
+        &manifest(
+            "app",
+            &format!(
+                "\"wasi:sql\" = {{ path = {:?} }}\n\"wasi:keyvalue\" = {{ path = {:?} }}\n",
+                wit.join("sql"),
+                wit.join("keyvalue"),
+            ),
+        ),
+    );
+    write(
+        &root.join("src/app.wasl"),
+        r#"
+use wasi:keyvalue/store;
+use wasi:sql/types as sql;
+
+world app {
+  import wasi:keyvalue/store;
+  import wasi:sql/types;
+  export kv;
+}
+
+interface kv {
+  func roundtrip() -> result<_, string> {
+    match (store::open("cache")) {
+      case ok(b) {
+        if (b.set("k", [1, 2, 3]) != result.ok)
+          return result.err("set");
+        if (b.get("k") != result.ok(option.some([1, 2, 3])))
+          return result.err("get");
+        if (b.exists("k") != result.ok(true))
+          return result.err("exists");
+        if (b.delete("k") != result.ok)
+          return result.err("delete");
+        if (b.get("k") != result.ok(option.none))
+          return result.err("get after delete");
+        return result.ok;
+      }
+      case err(e) {
+        return result.err("open");
+      }
+    }
+  }
+
+  func no_database() -> string {
+    match (sql::connection::open("users")) {
+      case ok(c) {
+        return "connected";
+      }
+      case err(e) {
+        return e.trace();
+      }
+    }
+  }
+}
+"#,
+    );
+    write(
+        &root.join("tests/kv_test.wasl"),
+        r#"
+interface kv_test {
+  func roundtrip() -> result<_, string> {
+    return kv::roundtrip();
+  }
+}
+"#,
+    );
+    let run = weasel(root, &["test"]);
+    assert!(run.success, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout, "ok    kv_test::roundtrip\n\n1 passed\n");
+    assert_eq!(
+        ok(root, &["call", "app", "kv::no_database"]),
+        "\"no database `users`: give it to weasel with `--sql users=postgres://…`\"\n"
+    );
+}

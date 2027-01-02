@@ -1,0 +1,74 @@
+use wasi:sql/readwrite;
+use wasi:sql/types as sql;
+
+/// The accounts, in the `users` table of Postgres (db/schema.sql), through `wasi:sql`.
+interface accounts {
+
+  record user {
+    id: s32,
+    name: string,
+  }
+
+  /// The user whose email and password are these. Postgres compares the password with
+  /// its bcrypt hash (`crypt` of `pgcrypto`): the hash never leaves the database.
+  func check(email: string, password: string) -> result<option<user>, string> {
+    local db = connection()?;
+    local q = statement(
+      "SELECT id, name FROM users WHERE email = ? AND password_hash = crypt(?, password_hash)",
+      [email, password])?;
+    match (readwrite::query(db, q)) {
+      case ok(cells) {
+        return user_of(cells);
+      }
+      case err(e) {
+        return result.err(e.trace());
+      }
+    }
+  }
+
+  /// The user of the cells of a query: `wasi:sql` returns them one after the other,
+  /// here `id` then `name`, or none when no row matched.
+  func user_of(cells: list<sql::row>) -> result<option<user>, string> {
+    if (list.len(cells) == 0)
+      return result.ok(option.none);
+    if (list.len(cells) != 2)
+      return result.err("expected one user with two columns");
+    match (cells[0].value) {
+      case int32(id) {
+        match (cells[1].value) {
+          case str(name) {
+            return result.ok(option.some(user { id: id, name: name }));
+          } else {
+            return result.err("`name` is not a string");
+          }
+        }
+      } else {
+        return result.err("`id` is not an int4");
+      }
+    }
+  }
+
+  /// The database named `users`: `weasel` connects it to Postgres (`--sql users=…`).
+  func connection() -> result<sql::connection, string> {
+    match (sql::connection::open("users")) {
+      case ok(c) {
+        return result.ok(c);
+      }
+      case err(e) {
+        return result.err(e.trace());
+      }
+    }
+  }
+
+  func statement(query: string, params: list<string>) -> result<sql::statement, string> {
+    match (sql::statement::prepare(query, params)) {
+      case ok(s) {
+        return result.ok(s);
+      }
+      case err(e) {
+        return result.err(e.trace());
+      }
+    }
+  }
+
+}

@@ -1,6 +1,7 @@
 //! The host that runs the components of the project with wasmtime, for `weasel call`,
-//! `weasel run` and `weasel serve` (specification § 14.2): WASI 0.2 and 0.3, and
-//! `wasi:http` 0.3 without outgoing requests.
+//! `weasel run` and `weasel serve` (specification § 14.2): WASI 0.2 and 0.3,
+//! `wasi:http` 0.3 without outgoing requests, and the proposals `wasi:sql` and
+//! `wasi:keyvalue` (wit/README.md).
 
 use std::future::Future;
 
@@ -10,7 +11,17 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks, WasiHttpView};
 
 use crate::error::{Error, Result};
+use crate::keyvalue::{self, KvView};
 use crate::project::Project;
+use crate::sql::{self, Databases, SqlView};
+
+/// The databases and the key-value store that the instances share: empty, and in
+/// memory, unless `--sql` and `--kv` give others.
+#[derive(Clone, Default)]
+pub struct Services {
+    pub databases: Databases,
+    pub store: keyvalue::Store,
+}
 
 /// The state of the host in the store of an instance.
 pub struct Host {
@@ -18,6 +29,7 @@ pub struct Host {
     http: WasiHttpCtx,
     table: ResourceTable,
     hooks: NoNetwork,
+    services: Services,
 }
 
 impl Host {
@@ -27,7 +39,14 @@ impl Host {
             http: WasiHttpCtx::new(),
             table: ResourceTable::new(),
             hooks: NoNetwork,
+            services: Services::default(),
         }
+    }
+
+    /// The host with the databases and the store of `services`.
+    pub fn with(mut self, services: &Services) -> Host {
+        self.services = services.clone();
+        self
     }
 
     /// A host whose WASI standard output goes to the standard error of `weasel`, so that
@@ -58,6 +77,20 @@ impl WasiHttpView for Host {
             table: &mut self.table,
             ctx: &mut self.http,
         }
+    }
+}
+
+fn sql_view(host: &mut Host) -> SqlView<'_> {
+    SqlView {
+        databases: &host.services.databases,
+        table: &mut host.table,
+    }
+}
+
+fn kv_view(host: &mut Host) -> KvView<'_> {
+    KvView {
+        store: &host.services.store,
+        table: &mut host.table,
     }
 }
 
@@ -126,13 +159,16 @@ fn config() -> Config {
     config
 }
 
-/// The imports that the host provides: WASI 0.2 and 0.3, and `wasi:http` 0.3.
+/// The imports that the host provides: WASI 0.2 and 0.3, `wasi:http` 0.3,
+/// `wasi:sql` and `wasi:keyvalue/store`.
 pub fn linker(engine: &Engine) -> Result<Linker<Host>> {
     let failed = |e: wasmtime::Error| Error::new(format!("cannot provide WASI: {e:#}"));
     let mut linker = Linker::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(failed)?;
     wasmtime_wasi::p3::add_to_linker(&mut linker).map_err(failed)?;
     wasmtime_wasi_http::p3::add_to_linker(&mut linker).map_err(failed)?;
+    sql::add_to_linker(&mut linker, sql_view).map_err(failed)?;
+    keyvalue::add_to_linker(&mut linker, kv_view).map_err(failed)?;
     Ok(linker)
 }
 
